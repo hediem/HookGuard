@@ -4,9 +4,13 @@ version: 1
 # audit: log all findings without blocking agent execution
 mode: enforce
 
-# Built-in rule presets ("recommended" enables core destructive command & secret guards)
+# Built-in rule presets:
+#   - recommended: core destructive command & secret guards
+#   - autonomous: strict human-authority boundaries (blocks git push, main merge,
+#                 WIP discard, VRT snapshot edits, and docker volume prune)
 presets:
   - recommended
+  # - autonomous
 
 # Custom security rules (evaluated in order; first matching block/warn/allow wins)
 rules:
@@ -73,11 +77,33 @@ budget:
   warn_at_percent: 80
   block_at_percent: 100
   on_exceed: block
+  # Optional turn/tool-call cap to prevent micro-turn cached-input explosion
+  # max_calls_per_session: 250
+  warn_calls_at_percent: 80
+  safe_pause_guidance: true
   estimation:
     chars_per_token: 4
     base_step_input_tokens: 1500
     default_input_cost_per_1m: 3.0
     default_output_cost_per_1m: 15.0
+    cached_input_cost_per_1m: 0.3
+    # Set > 0 (e.g. 2000) to model growing cached context across session turns
+    cached_context_growth_per_call: 0
+
+# Hardware-aware cross-lane heavy command lock (e.g. max_concurrent: 1 on 16GB RAM)
+concurrency_guard:
+  enabled: false
+  max_concurrent: 1
+  stale_after_seconds: 600
+  action: block
+
+# Anti-bloat / bureaucracy guard (caps HANDOFF.md size & excessive doc/receipt churn)
+bloat_detection:
+  enabled: false
+  max_handoff_bytes: 4096
+  max_doc_writes_without_code: 6
+  doc_window_seconds: 300
+  action: warn
 
 ui:
   host: "127.0.0.1"

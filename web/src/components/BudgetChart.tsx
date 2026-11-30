@@ -43,6 +43,11 @@ export const BudgetChart: React.FC<BudgetChartProps> = ({ sessions }) => {
                 <span className="text-zinc-200">${session.estimated_cost_usd.toFixed(4)}</span>
                 <span className="text-zinc-600"> / ${limit.toFixed(2)}</span>
                 <span className="ml-2 text-zinc-500">({pct.toFixed(0)}%)</span>
+                {session.estimated_cached_tokens > 0 && (
+                  <span className="ml-2 text-[10px] text-indigo-300/80" title="Estimated cached input tokens">
+                    [{(session.estimated_cached_tokens / 1000).toFixed(1)}k cached]
+                  </span>
+                )}
               </div>
             </div>
             <div className="relative h-2 w-full overflow-hidden rounded-full bg-zinc-900 border border-border/60">

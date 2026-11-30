@@ -29,7 +29,11 @@ export type AlertType =
   | 'loop_detected'
   | 'file_thrash'
   | 'budget_warn'
-  | 'budget_exceeded';
+  | 'budget_exceeded'
+  | 'turn_limit_warn'
+  | 'turn_limit_exceeded'
+  | 'concurrency_limit'
+  | 'bloat_detected';
 
 export type AlertSeverity = 'info' | 'warn' | 'critical';
 
@@ -48,6 +52,7 @@ export interface EvaluationResult {
   matchedRuleId?: string;
   alerts: EvaluationAlert[];
   estimatedInputTokens: number;
+  estimatedCachedTokens?: number;
   estimatedOutputTokens: number;
   estimatedCostUsd: number;
 }

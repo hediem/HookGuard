@@ -30,11 +30,12 @@ export async function runStatusCommand(options: StatusCommandOptions = {}): Prom
     const repo = new HookGuardRepository(db);
     const overview = repo.getOverviewStats();
     const sessions = repo.listSessions(limit);
+    const projects = repo.listProjectRollups(10);
     const alerts = repo.listAlerts({ limit: 5 });
 
     if (options.json) {
       process.stdout.write(
-        `${JSON.stringify({ configPath, dbPath, mode: config.mode, overview, sessions, alerts }, null, 2)}\n`,
+        `${JSON.stringify({ configPath, dbPath, mode: config.mode, overview, projects, sessions, alerts }, null, 2)}\n`,
       );
       return;
     }
@@ -49,6 +50,21 @@ export async function runStatusCommand(options: StatusCommandOptions = {}): Prom
     lines.push(
       `Sessions: ${overview.totalSessions} | Calls: ${overview.totalCalls} | Blocked: ${overview.blockedCalls} | Loops: ${overview.loopAlerts} | Est. Spend: ${formatUsd(overview.totalCostUsd)} | Avg Latency: ${overview.avgLatencyMs}ms`,
     );
+
+    if (projects.length > 0) {
+      lines.push('');
+      lines.push('Projects / Parallel Lanes:');
+      for (const p of projects) {
+        const name = p.projectId.split('/').pop() || p.projectId;
+        const cachedNote =
+          p.estimatedCachedTokens > 0
+            ? ` cached=${(p.estimatedCachedTokens / 1000).toFixed(1)}k`
+            : '';
+        lines.push(
+          `  - ${name.padEnd(22)} lanes=${String(p.laneCount).padEnd(3)} calls=${String(p.totalCalls).padEnd(5)} blocked=${String(p.blockedCalls).padEnd(3)} cost=${formatUsd(p.totalCostUsd)}${cachedNote}  ${formatAge(p.lastUpdatedAt)}`,
+        );
+      }
+    }
 
     if (sessions.length > 0) {
       lines.push('');

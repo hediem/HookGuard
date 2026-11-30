@@ -55,6 +55,8 @@ export const BudgetEstimationSchema = z.object({
   base_step_input_tokens: z.number().nonnegative().default(1500),
   default_input_cost_per_1m: z.number().nonnegative().default(3.0),
   default_output_cost_per_1m: z.number().nonnegative().default(15.0),
+  cached_input_cost_per_1m: z.number().nonnegative().default(0.3),
+  cached_context_growth_per_call: z.number().nonnegative().default(0),
 });
 
 export const BudgetSchema = z.object({
@@ -63,7 +65,49 @@ export const BudgetSchema = z.object({
   warn_at_percent: z.number().min(1).max(100).default(80),
   block_at_percent: z.number().min(1).max(200).default(100),
   on_exceed: z.enum(['block', 'warn']).default('block'),
+  max_calls_per_session: z.number().int().min(1).optional(),
+  warn_calls_at_percent: z.number().min(1).max(100).default(80),
+  safe_pause_guidance: z.boolean().default(true),
   estimation: BudgetEstimationSchema.default({}),
+});
+
+export const ConcurrencyGuardSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    max_concurrent: z.number().int().min(1).default(1),
+    stale_after_seconds: z.number().int().min(10).default(600),
+    patterns: z
+      .array(z.string().min(1))
+      .default([
+        '\\b(next|vite|nuxt|turbo)\\s+build\\b',
+        '\\b(pnpm|npm|yarn)\\s+(run\\s+)?build\\b',
+        '\\bplaywright\\s+test\\b',
+        '\\bdocker\\s+(compose\\s+)?(build|up|run)\\b',
+        '\\bvrt\\b',
+      ]),
+    action: z.enum(['block', 'warn']).default('block'),
+  })
+  .superRefine((cfg, ctx) => {
+    for (let i = 0; i < cfg.patterns.length; i++) {
+      try {
+        new RegExp(cfg.patterns[i], 'i');
+      } catch (err) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['patterns', i],
+          message: `Invalid regex pattern: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+  });
+
+export const BloatDetectionSchema = z.object({
+  enabled: z.boolean().default(false),
+  max_handoff_bytes: z.number().int().min(256).default(4096),
+  handoff_globs: z.array(z.string().min(1)).default(['**/HANDOFF.md', '**/handoff.md']),
+  max_doc_writes_without_code: z.number().int().min(2).default(6),
+  doc_window_seconds: z.number().int().min(30).default(300),
+  action: z.enum(['block', 'warn']).default('warn'),
 });
 
 export const UiConfigSchema = z.object({
@@ -74,10 +118,12 @@ export const UiConfigSchema = z.object({
 export const HookGuardConfigSchema = z.object({
   version: z.literal(1).default(1),
   mode: z.enum(['enforce', 'audit']).default('enforce'),
-  presets: z.array(z.enum(['recommended'])).default(['recommended']),
+  presets: z.array(z.enum(['recommended', 'autonomous'])).default(['recommended']),
   rules: z.array(RuleSchema).default([]),
   loop_detection: LoopDetectionSchema.default({}),
   budget: BudgetSchema.default({}),
+  concurrency_guard: ConcurrencyGuardSchema.default({}),
+  bloat_detection: BloatDetectionSchema.default({}),
   ui: UiConfigSchema.default({}),
 });
 
@@ -86,5 +132,7 @@ export type RuleAction = z.infer<typeof RuleActionSchema>;
 export type RuleConfig = z.infer<typeof RuleSchema>;
 export type LoopDetectionConfig = z.infer<typeof LoopDetectionSchema>;
 export type BudgetConfig = z.infer<typeof BudgetSchema>;
+export type ConcurrencyGuardConfig = z.infer<typeof ConcurrencyGuardSchema>;
+export type BloatDetectionConfig = z.infer<typeof BloatDetectionSchema>;
 export type UiConfig = z.infer<typeof UiConfigSchema>;
 export type HookGuardConfig = z.infer<typeof HookGuardConfigSchema>;

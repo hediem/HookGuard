@@ -88,6 +88,69 @@ export const RECOMMENDED_RULES: RuleConfig[] = [
   },
 ];
 
+export const AUTONOMOUS_RULES: RuleConfig[] = [
+  {
+    id: 'autonomous-block-git-push',
+    description: 'Require human approval before pushing commits to remote repositories',
+    enabled: true,
+    target: 'command',
+    match: {
+      regex: '(^|[;&|]\\s*)git\\s+push\\b',
+      case_sensitive: false,
+    },
+    action: 'block',
+    message: 'Autonomous preset blocked "git push". External pushes require explicit human approval.',
+  },
+  {
+    id: 'autonomous-block-main-merge',
+    description: 'Prevent autonomous agents from merging into or switching to main/master',
+    enabled: true,
+    target: 'command',
+    match: {
+      regex: '(^|[;&|]\\s*)git\\s+(merge|rebase|checkout|switch)\\b.*\\b(main|master)\\b',
+      case_sensitive: false,
+    },
+    action: 'block',
+    message: 'Autonomous preset blocked main/master branch mutation. Use an integration branch and request owner approval.',
+  },
+  {
+    id: 'autonomous-block-wip-discard',
+    description: 'Prevent discarding uncommitted WIP via git clean or git checkout/restore .',
+    enabled: true,
+    target: 'command',
+    match: {
+      regex: '(^|[;&|]\\s*)git\\s+clean\\s+-[a-zA-Z]*f|(^|[;&|]\\s*)git\\s+(checkout\\s+--\\s+\\.|restore\\s+(?:--worktree\\s+)?\\.)(\\s|$|[;&|])',
+      case_sensitive: false,
+    },
+    action: 'block',
+    message: 'Autonomous preset blocked WIP discard command. Commit changes cleanly instead of discarding.',
+  },
+  {
+    id: 'autonomous-protect-vrt-refs',
+    description: 'Protect VRT reference screenshots and snapshots from modification',
+    enabled: true,
+    target: 'file_write',
+    match: {
+      glob: ['**/__snapshots__/**', '**/vrt-ref/**', '**/vrt-reference/**', '**/*.snap'],
+      case_sensitive: false,
+    },
+    action: 'block',
+    message: 'Autonomous preset blocked modifying visual/snapshot reference files. Fix the UI instead of altering references.',
+  },
+  {
+    id: 'autonomous-block-docker-prune',
+    description: 'Prevent pruning or removing Docker volumes/containers used by test or preview lanes',
+    enabled: true,
+    target: 'command',
+    match: {
+      regex: '(^|[;&|]\\s*)docker\\s+(system\\s+prune|volume\\s+(rm|prune))\\b',
+      case_sensitive: false,
+    },
+    action: 'block',
+    message: 'Autonomous preset blocked destructive Docker prune/volume removal to preserve lane and preview volumes.',
+  },
+];
+
 export function getDefaultConfig(): HookGuardConfig {
   return HookGuardConfigSchema.parse({});
 }
@@ -97,6 +160,12 @@ export function resolveEffectiveRules(config: HookGuardConfig): RuleConfig[] {
 
   if (config.presets.includes('recommended')) {
     for (const rule of RECOMMENDED_RULES) {
+      byId.set(rule.id, rule);
+    }
+  }
+
+  if (config.presets.includes('autonomous')) {
+    for (const rule of AUTONOMOUS_RULES) {
       byId.set(rule.id, rule);
     }
   }

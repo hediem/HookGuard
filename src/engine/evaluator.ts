@@ -1,7 +1,9 @@
 import type { Decision, EvaluationAlert, EvaluationResult, NormalizedHookEvent } from '../adapters/types.js';
 import { resolveEffectiveRules } from '../config/defaults.js';
 import type { HookGuardConfig } from '../config/schema.js';
-import { estimateEventCost, evaluateBudget } from './budget.js';
+import { evaluateBloatDetection } from './bloat-detector.js';
+import { estimateEventCost, evaluateBudget, evaluateTurnBudget } from './budget.js';
+import { type ActiveInFlightCommand, evaluateConcurrencyGuard } from './concurrency.js';
 import { evaluateLoopDetection, type HistoricalToolEvent } from './loop-detector.js';
 import { evaluateSecurityRules } from './rules.js';
 
@@ -9,6 +11,9 @@ export interface EvaluationContext {
   recentEvents: HistoricalToolEvent[];
   sessionSpentUsd: number;
   sessionAlreadyWarned: boolean;
+  sessionCallCount?: number;
+  sessionTurnAlreadyWarned?: boolean;
+  activeInFlightCommands?: ActiveInFlightCommand[];
 }
 
 const DECISION_RANK: Record<Decision, number> = {
@@ -22,7 +27,8 @@ export function evaluateHookEvent(
   config: HookGuardConfig,
   context: EvaluationContext,
 ): EvaluationResult {
-  const estimate = estimateEventCost(event, config.budget);
+  const sessionCallCount = context.sessionCallCount ?? 0;
+  const estimate = estimateEventCost(event, config.budget, sessionCallCount);
   const alerts: EvaluationAlert[] = [];
 
   let decision: Decision = 'allow';
@@ -68,7 +74,29 @@ export function evaluateHookEvent(
     applyCandidate(loopResult.decision, loopResult.reason, loopResult.alert?.ruleId);
   }
 
-  // 3. Session budget check
+  // 3. Anti-bloat / bureaucracy detection
+  const bloatResult = evaluateBloatDetection(event, context.recentEvents, config.bloat_detection);
+  if (bloatResult.triggered && bloatResult.decision && bloatResult.reason) {
+    if (bloatResult.alert) alerts.push(bloatResult.alert);
+    applyCandidate(bloatResult.decision, bloatResult.reason, bloatResult.alert?.ruleId);
+  }
+
+  // 4. Heavy-command concurrency guard (cross-lane)
+  const concurrencyResult = evaluateConcurrencyGuard(
+    event,
+    context.activeInFlightCommands ?? [],
+    config.concurrency_guard,
+  );
+  if (concurrencyResult.triggered && concurrencyResult.decision && concurrencyResult.reason) {
+    if (concurrencyResult.alert) alerts.push(concurrencyResult.alert);
+    applyCandidate(
+      concurrencyResult.decision,
+      concurrencyResult.reason,
+      concurrencyResult.alert?.ruleId,
+    );
+  }
+
+  // 5. Session cost budget check
   const budgetResult = evaluateBudget(
     context.sessionSpentUsd,
     estimate.costUsd,
@@ -80,6 +108,19 @@ export function evaluateHookEvent(
   }
   if (budgetResult.decision && budgetResult.reason) {
     applyCandidate(budgetResult.decision, budgetResult.reason, budgetResult.alert?.ruleId);
+  }
+
+  // 6. Session turn/call count budget check
+  const turnResult = evaluateTurnBudget(
+    sessionCallCount,
+    config.budget,
+    context.sessionTurnAlreadyWarned ?? false,
+  );
+  if (turnResult.alert) {
+    alerts.push(turnResult.alert);
+  }
+  if (turnResult.decision && turnResult.reason) {
+    applyCandidate(turnResult.decision, turnResult.reason, turnResult.alert?.ruleId);
   }
 
   // Audit mode logs alerts without blocking/prompting
@@ -94,6 +135,7 @@ export function evaluateHookEvent(
     matchedRuleId,
     alerts,
     estimatedInputTokens: estimate.inputTokens,
+    estimatedCachedTokens: estimate.cachedInputTokens,
     estimatedOutputTokens: estimate.outputTokens,
     estimatedCostUsd: estimate.costUsd,
   };

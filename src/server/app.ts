@@ -111,6 +111,12 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
             return;
           }
 
+          if (pathname === '/api/projects' && req.method === 'GET') {
+            const limit = Number(url.searchParams.get('limit') ?? '20');
+            sendJson(res, 200, { projects: repo.listProjectRollups(limit) });
+            return;
+          }
+
           if (pathname === '/api/events' && req.method === 'GET') {
             const sessionId = url.searchParams.get('sessionId') ?? undefined;
             const decision = url.searchParams.get('decision') ?? undefined;

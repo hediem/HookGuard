@@ -45,10 +45,27 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
     const session = repo.getSession(event.sessionId);
     const recentEvents = repo.getRecentEvents(event.sessionId, 50);
 
+    const activeInFlightCommands =
+      config.concurrency_guard.enabled && event.actionType === 'shell'
+        ? repo.getActiveInFlightCommands(
+            event.timestamp - config.concurrency_guard.stale_after_seconds * 1000,
+            event.sessionId,
+          )
+        : [];
+
+    const sessionTurnAlreadyWarned =
+      config.budget.max_calls_per_session && session
+        ? repo.hasAlertType(event.sessionId, 'turn_limit_warn')
+        : false;
+
     const result = evaluateHookEvent(event, config, {
       recentEvents,
       sessionSpentUsd: session?.estimated_cost_usd ?? 0,
-      sessionAlreadyWarned: session?.status === 'budget_warned' || session?.status === 'budget_exceeded',
+      sessionAlreadyWarned:
+        session?.status === 'budget_warned' || session?.status === 'budget_exceeded',
+      sessionCallCount: session?.total_calls ?? 0,
+      sessionTurnAlreadyWarned,
+      activeInFlightCommands,
     });
 
     const normalizedHash = computeTargetHash(event.actionType, event.target);

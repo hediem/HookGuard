@@ -21,6 +21,7 @@ export interface SessionRecord {
   id: string;
   agent: string;
   workspace_path: string;
+  project_id: string | null;
   model_name: string | null;
   status: string;
   total_calls: number;
@@ -28,11 +29,26 @@ export interface SessionRecord {
   warned_calls: number;
   loop_alerts: number;
   estimated_input_tokens: number;
+  estimated_cached_tokens: number;
   estimated_output_tokens: number;
   estimated_cost_usd: number;
   budget_limit_usd: number;
   started_at: number;
   updated_at: number;
+}
+
+export interface ProjectRollup {
+  projectId: string;
+  laneCount: number;
+  activeLanes: number;
+  totalCalls: number;
+  blockedCalls: number;
+  loopAlerts: number;
+  estimatedInputTokens: number;
+  estimatedCachedTokens: number;
+  estimatedOutputTokens: number;
+  totalCostUsd: number;
+  lastUpdatedAt: number;
 }
 
 export interface ToolEventRecord {
@@ -112,6 +128,8 @@ export const api = {
   getOverview: () => fetchJson<OverviewResponse>('/api/overview'),
   getSessions: (limit = 50) =>
     fetchJson<{ sessions: SessionRecord[] }>(`/api/sessions?limit=${limit}`),
+  getProjects: (limit = 20) =>
+    fetchJson<{ projects: ProjectRollup[] }>(`/api/projects?limit=${limit}`),
   getEvents: (params?: { sessionId?: string; decision?: string; limit?: number }) => {
     const qs = new URLSearchParams();
     if (params?.sessionId) qs.set('sessionId', params.sessionId);

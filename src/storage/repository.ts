@@ -1,12 +1,15 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { ActionType, EvaluationResult, NormalizedHookEvent } from '../adapters/types.js';
 import type { TokenCostEstimate } from '../engine/budget.js';
+import type { ActiveInFlightCommand } from '../engine/concurrency.js';
 import type { HistoricalToolEvent } from '../engine/loop-detector.js';
+import { resolveProjectId } from '../utils/project.js';
 
 export interface SessionRecord {
   id: string;
   agent: string;
   workspace_path: string;
+  project_id: string | null;
   model_name: string | null;
   status: string;
   total_calls: number;
@@ -14,11 +17,26 @@ export interface SessionRecord {
   warned_calls: number;
   loop_alerts: number;
   estimated_input_tokens: number;
+  estimated_cached_tokens: number;
   estimated_output_tokens: number;
   estimated_cost_usd: number;
   budget_limit_usd: number;
   started_at: number;
   updated_at: number;
+}
+
+export interface ProjectRollup {
+  projectId: string;
+  laneCount: number;
+  activeLanes: number;
+  totalCalls: number;
+  blockedCalls: number;
+  loopAlerts: number;
+  estimatedInputTokens: number;
+  estimatedCachedTokens: number;
+  estimatedOutputTokens: number;
+  totalCostUsd: number;
+  lastUpdatedAt: number;
 }
 
 export interface ToolEventRecord {
@@ -38,6 +56,7 @@ export interface ToolEventRecord {
   estimated_tokens: number;
   estimated_cost_usd: number;
   latency_ms: number;
+  completed_at: number | null;
   created_at: number;
 }
 
@@ -103,6 +122,55 @@ export class HookGuardRepository {
     }));
   }
 
+  hasAlertType(sessionId: string, type: string): boolean {
+    const row = this.db
+      .prepare('SELECT 1 FROM alerts WHERE session_id = ? AND type = ? LIMIT 1')
+      .get(sessionId, type);
+    return Boolean(row);
+  }
+
+  getActiveInFlightCommands(
+    sinceTimestampMs: number,
+    excludeSessionId?: string,
+  ): ActiveInFlightCommand[] {
+    const sql = excludeSessionId
+      ? `
+        SELECT session_id, target, created_at
+        FROM tool_events
+        WHERE phase = 'pre'
+          AND action_type = 'shell'
+          AND decision != 'block'
+          AND completed_at IS NULL
+          AND created_at >= ?
+          AND session_id != ?
+        ORDER BY created_at DESC
+        LIMIT 50
+      `
+      : `
+        SELECT session_id, target, created_at
+        FROM tool_events
+        WHERE phase = 'pre'
+          AND action_type = 'shell'
+          AND decision != 'block'
+          AND completed_at IS NULL
+          AND created_at >= ?
+        ORDER BY created_at DESC
+        LIMIT 50
+      `;
+
+    const rows = (
+      excludeSessionId
+        ? this.db.prepare(sql).all(sinceTimestampMs, excludeSessionId)
+        : this.db.prepare(sql).all(sinceTimestampMs)
+    ) as Array<{ session_id: string; target: string; created_at: number }>;
+
+    return rows.map((r) => ({
+      sessionId: r.session_id,
+      target: r.target,
+      createdAt: r.created_at,
+    }));
+  }
+
   listToolEvents(options: { sessionId?: string; decision?: string; limit?: number } = {}): ToolEventRecord[] {
     const limit = options.limit ?? 100;
     const conditions: string[] = [];
@@ -163,13 +231,16 @@ export class HookGuardRepository {
     latencyMs: number,
   ): void {
     const now = event.timestamp;
+    const projectId = resolveProjectId(event.cwd);
     const blockedInc = result.decision === 'block' ? 1 : 0;
     const warnedInc = result.decision === 'warn' ? 1 : 0;
     const loopInc = result.alerts.filter(
       (a) => a.type === 'loop_detected' || a.type === 'file_thrash',
     ).length;
 
-    const hasBudgetExceeded = result.alerts.some((a) => a.type === 'budget_exceeded');
+    const hasBudgetExceeded = result.alerts.some(
+      (a) => a.type === 'budget_exceeded' || a.type === 'turn_limit_exceeded',
+    );
     const hasBudgetWarn = result.alerts.some((a) => a.type === 'budget_warn');
 
     this.db.exec('BEGIN IMMEDIATE');
@@ -185,22 +256,24 @@ export class HookGuardRepository {
         this.db
           .prepare(`
             INSERT INTO sessions (
-              id, agent, workspace_path, model_name, status,
+              id, agent, workspace_path, project_id, model_name, status,
               total_calls, blocked_calls, warned_calls, loop_alerts,
-              estimated_input_tokens, estimated_output_tokens, estimated_cost_usd,
+              estimated_input_tokens, estimated_cached_tokens, estimated_output_tokens, estimated_cost_usd,
               budget_limit_usd, started_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `)
           .run(
             event.sessionId,
             event.agent,
             event.cwd,
+            projectId,
             event.modelName ?? null,
             initialStatus,
             blockedInc,
             warnedInc,
             loopInc,
             result.estimatedInputTokens,
+            result.estimatedCachedTokens ?? 0,
             result.estimatedOutputTokens,
             result.estimatedCostUsd,
             budgetLimitUsd,
@@ -218,6 +291,7 @@ export class HookGuardRepository {
           .prepare(`
             UPDATE sessions
             SET
+              project_id = COALESCE(project_id, ?),
               model_name = COALESCE(?, model_name),
               status = ?,
               total_calls = total_calls + 1,
@@ -225,6 +299,7 @@ export class HookGuardRepository {
               warned_calls = warned_calls + ?,
               loop_alerts = loop_alerts + ?,
               estimated_input_tokens = estimated_input_tokens + ?,
+              estimated_cached_tokens = estimated_cached_tokens + ?,
               estimated_output_tokens = estimated_output_tokens + ?,
               estimated_cost_usd = estimated_cost_usd + ?,
               budget_limit_usd = ?,
@@ -232,12 +307,14 @@ export class HookGuardRepository {
             WHERE id = ?
           `)
           .run(
+            projectId,
             event.modelName ?? null,
             nextStatus,
             blockedInc,
             warnedInc,
             loopInc,
             result.estimatedInputTokens,
+            result.estimatedCachedTokens ?? 0,
             result.estimatedOutputTokens,
             result.estimatedCostUsd,
             budgetLimitUsd,
@@ -251,8 +328,8 @@ export class HookGuardRepository {
           INSERT INTO tool_events (
             session_id, tool_call_id, phase, tool_name, action_type, target,
             normalized_hash, decision, matched_rule_id, reason, is_error,
-            error_summary, estimated_tokens, estimated_cost_usd, latency_ms, created_at
-          ) VALUES (?, ?, 'pre', ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?)
+            error_summary, estimated_tokens, estimated_cost_usd, latency_ms, completed_at, created_at
+          ) VALUES (?, ?, 'pre', ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, ?)
         `)
         .run(
           event.sessionId,
@@ -264,9 +341,10 @@ export class HookGuardRepository {
           result.decision,
           result.matchedRuleId ?? null,
           result.reason ?? null,
-          result.estimatedInputTokens + result.estimatedOutputTokens,
+          result.estimatedInputTokens + (result.estimatedCachedTokens ?? 0) + result.estimatedOutputTokens,
           result.estimatedCostUsd,
           latencyMs,
+          result.decision === 'block' ? now : null,
           now,
         );
 
@@ -308,6 +386,7 @@ export class HookGuardRepository {
     budgetLimitUsd: number,
   ): void {
     const now = event.timestamp;
+    const projectId = resolveProjectId(event.cwd);
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -316,18 +395,20 @@ export class HookGuardRepository {
         this.db
           .prepare(`
             INSERT INTO sessions (
-              id, agent, workspace_path, model_name, status,
+              id, agent, workspace_path, project_id, model_name, status,
               total_calls, blocked_calls, warned_calls, loop_alerts,
-              estimated_input_tokens, estimated_output_tokens, estimated_cost_usd,
+              estimated_input_tokens, estimated_cached_tokens, estimated_output_tokens, estimated_cost_usd,
               budget_limit_usd, started_at, updated_at
-            ) VALUES (?, ?, ?, ?, 'active', 0, 0, 0, 0, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, 'active', 0, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?)
           `)
           .run(
             event.sessionId,
             event.agent,
             event.cwd,
+            projectId,
             event.modelName ?? null,
             costEstimate.inputTokens,
+            costEstimate.cachedInputTokens,
             costEstimate.outputTokens,
             costEstimate.costUsd,
             budgetLimitUsd,
@@ -339,14 +420,18 @@ export class HookGuardRepository {
           .prepare(`
             UPDATE sessions
             SET
+              project_id = COALESCE(project_id, ?),
               estimated_input_tokens = estimated_input_tokens + ?,
+              estimated_cached_tokens = estimated_cached_tokens + ?,
               estimated_output_tokens = estimated_output_tokens + ?,
               estimated_cost_usd = estimated_cost_usd + ?,
               updated_at = ?
             WHERE id = ?
           `)
           .run(
+            projectId,
             costEstimate.inputTokens,
+            costEstimate.cachedInputTokens,
             costEstimate.outputTokens,
             costEstimate.costUsd,
             now,
@@ -354,20 +439,21 @@ export class HookGuardRepository {
           );
       }
 
-      // Correlate with matching pre-tool event to attach error status
+      // Correlate with matching pre-tool event to attach error status and release concurrency slot
       let updated = 0;
       if (event.toolCallId) {
         const res = this.db
           .prepare(`
             UPDATE tool_events
-            SET is_error = ?, error_summary = ?, estimated_tokens = estimated_tokens + ?, estimated_cost_usd = estimated_cost_usd + ?
+            SET is_error = ?, error_summary = ?, estimated_tokens = estimated_tokens + ?, estimated_cost_usd = estimated_cost_usd + ?, completed_at = ?
             WHERE session_id = ? AND tool_call_id = ? AND phase = 'pre'
           `)
           .run(
             event.isError ? 1 : 0,
             event.errorSummary ?? null,
-            costEstimate.inputTokens + costEstimate.outputTokens,
+            costEstimate.inputTokens + costEstimate.cachedInputTokens + costEstimate.outputTokens,
             costEstimate.costUsd,
+            now,
             event.sessionId,
             event.toolCallId,
           );
@@ -389,14 +475,15 @@ export class HookGuardRepository {
           this.db
             .prepare(`
               UPDATE tool_events
-              SET is_error = ?, error_summary = ?, estimated_tokens = estimated_tokens + ?, estimated_cost_usd = estimated_cost_usd + ?
+              SET is_error = ?, error_summary = ?, estimated_tokens = estimated_tokens + ?, estimated_cost_usd = estimated_cost_usd + ?, completed_at = ?
               WHERE id = ?
             `)
             .run(
               event.isError ? 1 : 0,
               event.errorSummary ?? null,
-              costEstimate.inputTokens + costEstimate.outputTokens,
+              costEstimate.inputTokens + costEstimate.cachedInputTokens + costEstimate.outputTokens,
               costEstimate.costUsd,
+              now,
               latest.id,
             );
         } else {
@@ -406,8 +493,8 @@ export class HookGuardRepository {
               INSERT INTO tool_events (
                 session_id, tool_call_id, phase, tool_name, action_type, target,
                 normalized_hash, decision, is_error, error_summary,
-                estimated_tokens, estimated_cost_usd, latency_ms, created_at
-              ) VALUES (?, ?, 'pre', ?, ?, ?, ?, 'allow', ?, ?, ?, ?, 0, ?)
+                estimated_tokens, estimated_cost_usd, latency_ms, completed_at, created_at
+              ) VALUES (?, ?, 'pre', ?, ?, ?, ?, 'allow', ?, ?, ?, ?, 0, ?, ?)
             `)
             .run(
               event.sessionId,
@@ -418,8 +505,9 @@ export class HookGuardRepository {
               normalizedHash,
               event.isError ? 1 : 0,
               event.errorSummary ?? null,
-              costEstimate.inputTokens + costEstimate.outputTokens,
+              costEstimate.inputTokens + costEstimate.cachedInputTokens + costEstimate.outputTokens,
               costEstimate.costUsd,
+              now,
               now,
             );
         }
@@ -430,6 +518,55 @@ export class HookGuardRepository {
       this.db.exec('ROLLBACK');
       throw err;
     }
+  }
+
+  listProjectRollups(limit = 20): ProjectRollup[] {
+    const rows = this.db
+      .prepare(`
+        SELECT
+          COALESCE(project_id, workspace_path) as proj_id,
+          COUNT(*) as lane_count,
+          SUM(CASE WHEN status IN ('active', 'budget_warned') THEN 1 ELSE 0 END) as active_lanes,
+          COALESCE(SUM(total_calls), 0) as total_calls,
+          COALESCE(SUM(blocked_calls), 0) as blocked_calls,
+          COALESCE(SUM(loop_alerts), 0) as loop_alerts,
+          COALESCE(SUM(estimated_input_tokens), 0) as est_input_tokens,
+          COALESCE(SUM(estimated_cached_tokens), 0) as est_cached_tokens,
+          COALESCE(SUM(estimated_output_tokens), 0) as est_output_tokens,
+          COALESCE(SUM(estimated_cost_usd), 0.0) as total_cost_usd,
+          MAX(updated_at) as last_updated_at
+        FROM sessions
+        GROUP BY proj_id
+        ORDER BY last_updated_at DESC
+        LIMIT ?
+      `)
+      .all(limit) as Array<{
+      proj_id: string;
+      lane_count: number;
+      active_lanes: number | null;
+      total_calls: number;
+      blocked_calls: number;
+      loop_alerts: number;
+      est_input_tokens: number;
+      est_cached_tokens: number;
+      est_output_tokens: number;
+      total_cost_usd: number;
+      last_updated_at: number;
+    }>;
+
+    return rows.map((r) => ({
+      projectId: r.proj_id,
+      laneCount: r.lane_count,
+      activeLanes: r.active_lanes ?? 0,
+      totalCalls: r.total_calls,
+      blockedCalls: r.blocked_calls,
+      loopAlerts: r.loop_alerts,
+      estimatedInputTokens: r.est_input_tokens,
+      estimatedCachedTokens: r.est_cached_tokens,
+      estimatedOutputTokens: r.est_output_tokens,
+      totalCostUsd: Number(r.total_cost_usd.toFixed(4)),
+      lastUpdatedAt: r.last_updated_at,
+    }));
   }
 
   getOverviewStats(): OverviewStats {

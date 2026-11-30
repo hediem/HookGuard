@@ -16,6 +16,7 @@ import {
   api,
   type AlertRecord,
   type OverviewResponse,
+  type ProjectRollup,
   type SessionRecord,
   type ToolEventRecord,
 } from './api/client';
@@ -73,6 +74,7 @@ export const App: React.FC = () => {
   const [tab, setTab] = useState<Tab>(initialTab);
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
+  const [projects, setProjects] = useState<ProjectRollup[]>([]);
   const [alerts, setAlerts] = useState<AlertRecord[]>([]);
   const [blockedEvents, setBlockedEvents] = useState<ToolEventRecord[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
@@ -84,14 +86,16 @@ export const App: React.FC = () => {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [ov, sess, al, blk] = await Promise.all([
+      const [ov, sess, proj, al, blk] = await Promise.all([
         api.getOverview(),
         api.getSessions(50),
+        api.getProjects(20),
         api.getAlerts({ limit: 100 }),
         api.getEvents({ decision: 'block', limit: 30 }),
       ]);
       setOverview(ov);
       setSessions(sess.sessions);
+      setProjects(proj.projects);
       setAlerts(al.alerts);
       setBlockedEvents(blk.events);
     } finally {
@@ -309,6 +313,68 @@ export const App: React.FC = () => {
                   )}
                 </section>
               </div>
+
+              {projects.length > 0 && (
+                <section className="rounded-xl border border-border bg-surface p-5">
+                  <div className="mb-4 flex items-center justify-between">
+                    <div>
+                      <h2 className="text-sm font-semibold text-zinc-100">
+                        Projects &amp; Parallel Lanes
+                      </h2>
+                      <p className="text-xs text-zinc-500">
+                        Worktree-aware spend and turn rollups across concurrent agent sessions
+                      </p>
+                    </div>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-border text-zinc-400">
+                        <tr>
+                          <th className="pb-2 pr-4 font-medium">Project</th>
+                          <th className="pb-2 px-3 font-medium">Lanes</th>
+                          <th className="pb-2 px-3 font-medium">Calls</th>
+                          <th className="pb-2 px-3 font-medium">Blocked</th>
+                          <th className="pb-2 px-3 font-medium">Cached Tokens</th>
+                          <th className="pb-2 px-3 font-medium">Total Spend</th>
+                          <th className="pb-2 pl-3 font-medium text-right">Updated</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border/60">
+                        {projects.map((p) => {
+                          const label = p.projectId.split('/').pop() || p.projectId;
+                          return (
+                            <tr key={p.projectId} className="hover:bg-elevated/40">
+                              <td className="py-2.5 pr-4 font-mono text-zinc-200" title={p.projectId}>
+                                {label}
+                              </td>
+                              <td className="py-2.5 px-3 font-mono text-indigo-300">
+                                {p.laneCount}
+                              </td>
+                              <td className="py-2.5 px-3 font-mono text-zinc-300">
+                                {p.totalCalls}
+                              </td>
+                              <td className="py-2.5 px-3 font-mono text-rose-300">
+                                {p.blockedCalls}
+                              </td>
+                              <td className="py-2.5 px-3 font-mono text-zinc-400">
+                                {p.estimatedCachedTokens > 0
+                                  ? `${(p.estimatedCachedTokens / 1000).toFixed(1)}k`
+                                  : '-'}
+                              </td>
+                              <td className="py-2.5 px-3 font-mono text-emerald-300">
+                                ${p.totalCostUsd.toFixed(4)}
+                              </td>
+                              <td className="py-2.5 pl-3 text-right text-zinc-500">
+                                {timeAgo(p.lastUpdatedAt)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
             </>
           )}
 
@@ -414,7 +480,19 @@ export const App: React.FC = () => {
           {tab === 'alerts' && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center gap-2">
-                {['all', 'security_block', 'security_warn', 'loop_detected', 'file_thrash', 'budget_warn', 'budget_exceeded'].map(
+                {[
+                  'all',
+                  'security_block',
+                  'security_warn',
+                  'loop_detected',
+                  'file_thrash',
+                  'budget_warn',
+                  'budget_exceeded',
+                  'turn_limit_warn',
+                  'turn_limit_exceeded',
+                  'concurrency_limit',
+                  'bloat_detected',
+                ].map(
                   (type) => (
                     <button
                       key={type}

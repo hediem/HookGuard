@@ -47,7 +47,37 @@ export function openDatabase(explicitPath?: string): DatabaseSync {
     .get();
   if (!hasSessions) {
     execWithRetry(db, SCHEMA_SQL);
+  } else {
+    ensureMigrations(db);
   }
 
   return db;
+}
+
+function getColumnNames(db: DatabaseSync, table: string): Set<string> {
+  const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  return new Set(rows.map((r) => r.name));
+}
+
+function ensureMigrations(db: DatabaseSync): void {
+  const sessionCols = getColumnNames(db, 'sessions');
+  if (!sessionCols.has('project_id')) {
+    execWithRetry(db, 'ALTER TABLE sessions ADD COLUMN project_id TEXT;');
+    execWithRetry(db, 'CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id, updated_at DESC);');
+  }
+  if (!sessionCols.has('estimated_cached_tokens')) {
+    execWithRetry(
+      db,
+      'ALTER TABLE sessions ADD COLUMN estimated_cached_tokens INTEGER NOT NULL DEFAULT 0;',
+    );
+  }
+
+  const eventCols = getColumnNames(db, 'tool_events');
+  if (!eventCols.has('completed_at')) {
+    execWithRetry(db, 'ALTER TABLE tool_events ADD COLUMN completed_at INTEGER;');
+    execWithRetry(
+      db,
+      'CREATE INDEX IF NOT EXISTS idx_tool_events_inflight ON tool_events(phase, action_type, completed_at, created_at DESC);',
+    );
+  }
 }
