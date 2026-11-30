@@ -1,0 +1,300 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DEFAULT_CONFIG_YAML } from '../config/defaults.js';
+
+export type InitTarget = 'all' | 'claude-code' | 'antigravity' | 'cursor' | 'codex';
+
+export interface InitCommandOptions {
+  cwd?: string;
+  agent?: InitTarget;
+  force?: boolean;
+  global?: boolean;
+}
+
+export interface InitResult {
+  configPath: string;
+  configCreated: boolean;
+  updatedFiles: string[];
+}
+
+function readJsonOrEmpty(filePath: string): Record<string, unknown> {
+  if (!fs.existsSync(filePath)) {
+    return {};
+  }
+  const raw = fs.readFileSync(filePath, 'utf8').trim();
+  if (!raw) return {};
+  const parsed: unknown = JSON.parse(raw);
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error(`Expected JSON object in ${filePath}`);
+  }
+  return parsed as Record<string, unknown>;
+}
+
+function writeJsonPretty(filePath: string, data: Record<string, unknown>): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+}
+
+function hasHookGuardCommand(entries: unknown): boolean {
+  if (!Array.isArray(entries)) return false;
+  return JSON.stringify(entries).includes('hookguard ');
+}
+
+function installClaudeCodeHooks(settingsPath: string): boolean {
+  const settings = readJsonOrEmpty(settingsPath);
+  const hooks =
+    typeof settings.hooks === 'object' && settings.hooks !== null && !Array.isArray(settings.hooks)
+      ? (settings.hooks as Record<string, unknown>)
+      : {};
+
+  let changed = false;
+
+  const preList = Array.isArray(hooks.PreToolUse) ? [...hooks.PreToolUse] : [];
+  if (!hasHookGuardCommand(preList)) {
+    preList.push({
+      matcher: '*',
+      hooks: [
+        {
+          type: 'command',
+          command: 'hookguard check --adapter claude-code',
+        },
+      ],
+    });
+    hooks.PreToolUse = preList;
+    changed = true;
+  }
+
+  const postList = Array.isArray(hooks.PostToolUse) ? [...hooks.PostToolUse] : [];
+  if (!hasHookGuardCommand(postList)) {
+    postList.push({
+      matcher: '*',
+      hooks: [
+        {
+          type: 'command',
+          command: 'hookguard log --adapter claude-code',
+        },
+      ],
+    });
+    hooks.PostToolUse = postList;
+    changed = true;
+  }
+
+  if (changed || !fs.existsSync(settingsPath)) {
+    settings.hooks = hooks;
+    writeJsonPretty(settingsPath, settings);
+    return true;
+  }
+
+  return false;
+}
+
+function installAntigravityHooks(hooksPath: string): boolean {
+  const doc = readJsonOrEmpty(hooksPath);
+  const existing = doc.hookguard;
+
+  if (existing && typeof existing === 'object' && hasHookGuardCommand([existing])) {
+    return false;
+  }
+
+  doc.hookguard = {
+    enabled: true,
+    PreToolUse: [
+      {
+        matcher: '*',
+        hooks: [
+          {
+            type: 'command',
+            command: 'hookguard check --adapter antigravity',
+            timeout: 10,
+          },
+        ],
+      },
+    ],
+    PostToolUse: [
+      {
+        matcher: '*',
+        hooks: [
+          {
+            type: 'command',
+            command: 'hookguard log --adapter antigravity',
+            timeout: 10,
+          },
+        ],
+      },
+    ],
+  };
+
+  writeJsonPretty(hooksPath, doc);
+  return true;
+}
+
+function installCursorHooks(hooksPath: string): boolean {
+  const doc = readJsonOrEmpty(hooksPath);
+  if (typeof doc.version !== 'number') {
+    doc.version = 1;
+  }
+  const hooks =
+    typeof doc.hooks === 'object' && doc.hooks !== null && !Array.isArray(doc.hooks)
+      ? (doc.hooks as Record<string, unknown>)
+      : {};
+
+  const registrations: Array<{ event: string; command: string }> = [
+    { event: 'beforeShellExecution', command: 'hookguard check --adapter cursor' },
+    { event: 'beforeReadFile', command: 'hookguard check --adapter cursor' },
+    { event: 'afterShellExecution', command: 'hookguard log --adapter cursor' },
+    { event: 'afterFileEdit', command: 'hookguard log --adapter cursor' },
+  ];
+
+  let changed = false;
+  for (const reg of registrations) {
+    const list = Array.isArray(hooks[reg.event]) ? [...(hooks[reg.event] as unknown[])] : [];
+    if (!hasHookGuardCommand(list)) {
+      list.push({
+        command: reg.command,
+        timeout: 10,
+      });
+      hooks[reg.event] = list;
+      changed = true;
+    }
+  }
+
+  if (changed || !fs.existsSync(hooksPath)) {
+    doc.hooks = hooks;
+    writeJsonPretty(hooksPath, doc);
+    return true;
+  }
+
+  return false;
+}
+
+function installCodexHooks(hooksPath: string): boolean {
+  const doc = readJsonOrEmpty(hooksPath);
+  const hooks =
+    typeof doc.hooks === 'object' && doc.hooks !== null && !Array.isArray(doc.hooks)
+      ? (doc.hooks as Record<string, unknown>)
+      : {};
+
+  let changed = false;
+
+  const preList = Array.isArray(hooks.PreToolUse) ? [...hooks.PreToolUse] : [];
+  if (!hasHookGuardCommand(preList)) {
+    preList.push({
+      matcher: '.*',
+      hooks: [
+        {
+          type: 'command',
+          command: 'hookguard check --adapter codex',
+          timeout: 10,
+        },
+      ],
+    });
+    hooks.PreToolUse = preList;
+    changed = true;
+  }
+
+  const postList = Array.isArray(hooks.PostToolUse) ? [...hooks.PostToolUse] : [];
+  if (!hasHookGuardCommand(postList)) {
+    postList.push({
+      matcher: '.*',
+      hooks: [
+        {
+          type: 'command',
+          command: 'hookguard log --adapter codex',
+          timeout: 10,
+        },
+      ],
+    });
+    hooks.PostToolUse = postList;
+    changed = true;
+  }
+
+  if (changed || !fs.existsSync(hooksPath)) {
+    doc.hooks = hooks;
+    writeJsonPretty(hooksPath, doc);
+    return true;
+  }
+
+  return false;
+}
+
+export function initHookGuard(options: InitCommandOptions = {}): InitResult {
+  const cwd = options.cwd ?? process.cwd();
+  const agent = options.agent ?? 'all';
+  const updatedFiles: string[] = [];
+
+  const configDir = options.global
+    ? process.env.HOOKGUARD_HOME || path.join(os.homedir(), '.hookguard')
+    : cwd;
+  const configPath = path.join(configDir, 'hookguard.yaml');
+
+  let configCreated = false;
+  if (!fs.existsSync(configPath) || options.force) {
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(configPath, DEFAULT_CONFIG_YAML, 'utf8');
+    configCreated = true;
+    updatedFiles.push(configPath);
+  }
+
+  if (agent === 'all' || agent === 'claude-code') {
+    const claudePath = options.global
+      ? path.join(os.homedir(), '.claude', 'settings.json')
+      : path.join(cwd, '.claude', 'settings.json');
+    if (installClaudeCodeHooks(claudePath)) {
+      updatedFiles.push(claudePath);
+    }
+  }
+
+  if (agent === 'all' || agent === 'antigravity') {
+    const agyPath = options.global
+      ? path.join(os.homedir(), '.gemini', 'config', 'hooks.json')
+      : path.join(cwd, '.agents', 'hooks.json');
+    if (installAntigravityHooks(agyPath)) {
+      updatedFiles.push(agyPath);
+    }
+  }
+
+  if (agent === 'all' || agent === 'cursor') {
+    const cursorPath = options.global
+      ? path.join(os.homedir(), '.cursor', 'hooks.json')
+      : path.join(cwd, '.cursor', 'hooks.json');
+    if (installCursorHooks(cursorPath)) {
+      updatedFiles.push(cursorPath);
+    }
+  }
+
+  if (agent === 'all' || agent === 'codex') {
+    const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+    const codexPath = options.global
+      ? path.join(codexHome, 'hooks.json')
+      : path.join(cwd, '.codex', 'hooks.json');
+    if (installCodexHooks(codexPath)) {
+      updatedFiles.push(codexPath);
+    }
+  }
+
+  return { configPath, configCreated, updatedFiles };
+}
+
+export async function runInitCommand(options: InitCommandOptions = {}): Promise<void> {
+  const result = initHookGuard(options);
+
+  process.stdout.write('HookGuard initialized successfully.\n\n');
+  if (result.configCreated) {
+    process.stdout.write(`  + Created config: ${result.configPath}\n`);
+  } else {
+    process.stdout.write(`  = Kept existing config: ${result.configPath} (use --force to overwrite)\n`);
+  }
+
+  for (const file of result.updatedFiles) {
+    if (file !== result.configPath) {
+      process.stdout.write(`  + Configured hooks: ${file}\n`);
+    }
+  }
+
+  process.stdout.write('\nNext steps:\n');
+  process.stdout.write('  1. Review rules and budget limits in hookguard.yaml\n');
+  process.stdout.write('  2. Start a new agent session so the agent reloads its hooks config\n');
+  process.stdout.write('  3. For Codex CLI: ensure "[features]\\nhooks = true" is enabled in ~/.codex/config.toml and trust this project\n');
+  process.stdout.write('  4. Run "hookguard status" or "hookguard ui" to inspect live activity\n');
+}

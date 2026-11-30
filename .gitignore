@@ -1,0 +1,10 @@
+node_modules/
+dist/
+web/node_modules/
+web/dist/
+.hookguard/
+*.db
+*.db-shm
+*.db-wal
+.DS_Store
+coverage/

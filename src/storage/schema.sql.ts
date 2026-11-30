@@ -1,0 +1,58 @@
+export const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY,
+  agent TEXT NOT NULL,
+  workspace_path TEXT NOT NULL,
+  model_name TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  total_calls INTEGER NOT NULL DEFAULT 0,
+  blocked_calls INTEGER NOT NULL DEFAULT 0,
+  warned_calls INTEGER NOT NULL DEFAULT 0,
+  loop_alerts INTEGER NOT NULL DEFAULT 0,
+  estimated_input_tokens INTEGER NOT NULL DEFAULT 0,
+  estimated_output_tokens INTEGER NOT NULL DEFAULT 0,
+  estimated_cost_usd REAL NOT NULL DEFAULT 0.0,
+  budget_limit_usd REAL NOT NULL DEFAULT 5.0,
+  started_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tool_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  tool_call_id TEXT,
+  phase TEXT NOT NULL,
+  tool_name TEXT NOT NULL,
+  action_type TEXT NOT NULL,
+  target TEXT NOT NULL,
+  normalized_hash TEXT NOT NULL,
+  decision TEXT NOT NULL,
+  matched_rule_id TEXT,
+  reason TEXT,
+  is_error INTEGER NOT NULL DEFAULT 0,
+  error_summary TEXT,
+  estimated_tokens INTEGER NOT NULL DEFAULT 0,
+  estimated_cost_usd REAL NOT NULL DEFAULT 0.0,
+  latency_ms INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS alerts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  tool_event_id INTEGER REFERENCES tool_events(id) ON DELETE SET NULL,
+  type TEXT NOT NULL,
+  severity TEXT NOT NULL,
+  rule_id TEXT,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  metadata_json TEXT,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_tool_events_session_time ON tool_events(session_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tool_events_call_id ON tool_events(session_id, tool_call_id);
+CREATE INDEX IF NOT EXISTS idx_tool_events_hash ON tool_events(session_id, normalized_hash, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_alerts_session_time ON alerts(session_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at DESC);
+`;

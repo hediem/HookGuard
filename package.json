@@ -1,0 +1,37 @@
+{
+  "name": "hookguard",
+  "version": "0.1.0",
+  "description": "Lightweight local guardrail, loop detector, and token budget controller for AI coding agents",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "bin": {
+    "hookguard": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "hookguard.example.yaml",
+    "README.md"
+  ],
+  "scripts": {
+    "build:cli": "tsup",
+    "build:ui": "pnpm --dir web build",
+    "build": "pnpm run build:cli && pnpm run build:ui",
+    "dev:ui": "pnpm --dir web dev",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "yaml": "^2.7.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "tsup": "^8.4.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.9"
+  }
+}

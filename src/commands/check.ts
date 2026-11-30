@@ -1,0 +1,70 @@
+import { performance } from 'node:perf_hooks';
+import { detectAdapter } from '../adapters/detect.js';
+import type { AgentType } from '../adapters/types.js';
+import { getDefaultConfig } from '../config/defaults.js';
+import { loadConfig } from '../config/loader.js';
+import { evaluateHookEvent } from '../engine/evaluator.js';
+import { computeTargetHash } from '../engine/loop-detector.js';
+import { openDatabase } from '../storage/db.js';
+import { HookGuardRepository } from '../storage/repository.js';
+import { readStdinJson } from '../utils/stdin.js';
+
+export interface CheckCommandOptions {
+  adapter?: AgentType;
+  configPath?: string;
+}
+
+export async function runCheckCommand(options: CheckCommandOptions = {}): Promise<void> {
+  const startedAt = performance.now();
+
+  let payload: Record<string, unknown>;
+  try {
+    payload = await readStdinJson();
+  } catch (err) {
+    // Fail open on malformed stdin so we don't break unrelated agent flows
+    const message = err instanceof Error ? err.message : 'Invalid stdin payload';
+    process.stderr.write(`[HookGuard] Warning: ${message}\n`);
+    process.stdout.write(`${JSON.stringify({ decision: 'allow' })}\n`);
+    return;
+  }
+
+  const adapter = detectAdapter(payload, options.adapter);
+  const event = adapter.parse(payload, 'pre');
+
+  let config = getDefaultConfig();
+  try {
+    config = loadConfig(event.cwd, options.configPath).config;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Invalid config';
+    process.stderr.write(`[HookGuard] Config error, falling back to defaults: ${message}\n`);
+  }
+
+  const db = openDatabase();
+  try {
+    const repo = new HookGuardRepository(db);
+    const session = repo.getSession(event.sessionId);
+    const recentEvents = repo.getRecentEvents(event.sessionId, 50);
+
+    const result = evaluateHookEvent(event, config, {
+      recentEvents,
+      sessionSpentUsd: session?.estimated_cost_usd ?? 0,
+      sessionAlreadyWarned: session?.status === 'budget_warned' || session?.status === 'budget_exceeded',
+    });
+
+    const normalizedHash = computeTargetHash(event.actionType, event.target);
+    const latencyMs = Math.max(1, Math.round(performance.now() - startedAt));
+
+    repo.recordPreToolEvent(
+      event,
+      result,
+      normalizedHash,
+      config.budget.session_limit_usd,
+      latencyMs,
+    );
+
+    const response = adapter.formatPreToolResponse(result);
+    process.stdout.write(`${JSON.stringify(response)}\n`);
+  } finally {
+    db.close();
+  }
+}

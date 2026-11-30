@@ -1,0 +1,74 @@
+import fs from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createDashboardServer } from '../src/server/app.js';
+
+const tempDirs: string[] = [];
+
+function makeTempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hookguard-srv-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir && fs.existsSync(dir)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe('Dashboard HTTP Server', () => {
+  it('serves overview, config read/write with Zod validation, and static UI bundle', async () => {
+    const dir = makeTempDir();
+    const dbPath = path.join(dir, 'data.db');
+
+    const server = createDashboardServer({
+      host: '127.0.0.1',
+      port: 0,
+      cwd: dir,
+      dbPath,
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    const base = `http://127.0.0.1:${port}`;
+
+    try {
+      const ovRes = await fetch(`${base}/api/overview`);
+      expect(ovRes.status).toBe(200);
+      const ov = (await ovRes.json()) as { mode: string; overview: { totalCalls: number } };
+      expect(ov.mode).toBe('enforce');
+      expect(ov.overview.totalCalls).toBe(0);
+
+      // Invalid config should be rejected with 400
+      const badRes = await fetch(`${base}/api/config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rawYaml: 'version: 999\nmode: invalid_mode\n' }),
+      });
+      expect(badRes.status).toBe(400);
+
+      // Valid config should save to hookguard.yaml
+      const goodRes = await fetch(`${base}/api/config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rawYaml: 'version: 1\nmode: audit\n' }),
+      });
+      expect(goodRes.status).toBe(200);
+      expect(fs.existsSync(path.join(dir, 'hookguard.yaml'))).toBe(true);
+
+      // Static UI index.html should be served
+      const htmlRes = await fetch(`${base}/`);
+      expect(htmlRes.status).toBe(200);
+      const html = await htmlRes.text();
+      expect(html).toContain('HookGuard');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});

@@ -1,0 +1,476 @@
+import type { DatabaseSync } from 'node:sqlite';
+import type { ActionType, EvaluationResult, NormalizedHookEvent } from '../adapters/types.js';
+import type { TokenCostEstimate } from '../engine/budget.js';
+import type { HistoricalToolEvent } from '../engine/loop-detector.js';
+
+export interface SessionRecord {
+  id: string;
+  agent: string;
+  workspace_path: string;
+  model_name: string | null;
+  status: string;
+  total_calls: number;
+  blocked_calls: number;
+  warned_calls: number;
+  loop_alerts: number;
+  estimated_input_tokens: number;
+  estimated_output_tokens: number;
+  estimated_cost_usd: number;
+  budget_limit_usd: number;
+  started_at: number;
+  updated_at: number;
+}
+
+export interface ToolEventRecord {
+  id: number;
+  session_id: string;
+  tool_call_id: string | null;
+  phase: string;
+  tool_name: string;
+  action_type: string;
+  target: string;
+  normalized_hash: string;
+  decision: string;
+  matched_rule_id: string | null;
+  reason: string | null;
+  is_error: number;
+  error_summary: string | null;
+  estimated_tokens: number;
+  estimated_cost_usd: number;
+  latency_ms: number;
+  created_at: number;
+}
+
+export interface AlertRecord {
+  id: number;
+  session_id: string;
+  tool_event_id: number | null;
+  type: string;
+  severity: string;
+  rule_id: string | null;
+  title: string;
+  message: string;
+  metadata_json: string | null;
+  created_at: number;
+}
+
+export interface OverviewStats {
+  totalSessions: number;
+  activeSessions: number;
+  totalCalls: number;
+  blockedCalls: number;
+  warnedCalls: number;
+  loopAlerts: number;
+  totalCostUsd: number;
+  avgLatencyMs: number;
+}
+
+export class HookGuardRepository {
+  constructor(private readonly db: DatabaseSync) {}
+
+  getSession(sessionId: string): SessionRecord | undefined {
+    const stmt = this.db.prepare('SELECT * FROM sessions WHERE id = ?');
+    return stmt.get(sessionId) as SessionRecord | undefined;
+  }
+
+  listSessions(limit = 50): SessionRecord[] {
+    const stmt = this.db.prepare('SELECT * FROM sessions ORDER BY updated_at DESC LIMIT ?');
+    return stmt.all(limit) as unknown as SessionRecord[];
+  }
+
+  getRecentEvents(sessionId: string, limit = 50): HistoricalToolEvent[] {
+    const stmt = this.db.prepare(`
+      SELECT action_type, target, normalized_hash, is_error, created_at
+      FROM tool_events
+      WHERE session_id = ? AND phase = 'pre'
+      ORDER BY created_at DESC, id DESC
+      LIMIT ?
+    `);
+    const rows = stmt.all(sessionId, limit) as Array<{
+      action_type: string;
+      target: string;
+      normalized_hash: string;
+      is_error: number;
+      created_at: number;
+    }>;
+
+    return rows.map((row) => ({
+      actionType: row.action_type as ActionType,
+      target: row.target,
+      normalizedHash: row.normalized_hash,
+      isError: row.is_error === 1,
+      createdAt: row.created_at,
+    }));
+  }
+
+  listToolEvents(options: { sessionId?: string; decision?: string; limit?: number } = {}): ToolEventRecord[] {
+    const limit = options.limit ?? 100;
+    const conditions: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (options.sessionId) {
+      conditions.push('session_id = ?');
+      params.push(options.sessionId);
+    }
+    if (options.decision) {
+      conditions.push('decision = ?');
+      params.push(options.decision);
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    params.push(limit);
+
+    const stmt = this.db.prepare(`
+      SELECT * FROM tool_events
+      ${whereClause}
+      ORDER BY created_at DESC, id DESC
+      LIMIT ?
+    `);
+    return stmt.all(...params) as unknown as ToolEventRecord[];
+  }
+
+  listAlerts(options: { sessionId?: string; type?: string; limit?: number } = {}): AlertRecord[] {
+    const limit = options.limit ?? 100;
+    const conditions: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (options.sessionId) {
+      conditions.push('session_id = ?');
+      params.push(options.sessionId);
+    }
+    if (options.type) {
+      conditions.push('type = ?');
+      params.push(options.type);
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    params.push(limit);
+
+    const stmt = this.db.prepare(`
+      SELECT * FROM alerts
+      ${whereClause}
+      ORDER BY created_at DESC, id DESC
+      LIMIT ?
+    `);
+    return stmt.all(...params) as unknown as AlertRecord[];
+  }
+
+  recordPreToolEvent(
+    event: NormalizedHookEvent,
+    result: EvaluationResult,
+    normalizedHash: string,
+    budgetLimitUsd: number,
+    latencyMs: number,
+  ): void {
+    const now = event.timestamp;
+    const blockedInc = result.decision === 'block' ? 1 : 0;
+    const warnedInc = result.decision === 'warn' ? 1 : 0;
+    const loopInc = result.alerts.filter(
+      (a) => a.type === 'loop_detected' || a.type === 'file_thrash',
+    ).length;
+
+    const hasBudgetExceeded = result.alerts.some((a) => a.type === 'budget_exceeded');
+    const hasBudgetWarn = result.alerts.some((a) => a.type === 'budget_warn');
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const existing = this.getSession(event.sessionId);
+      if (!existing) {
+        const initialStatus = hasBudgetExceeded
+          ? 'budget_exceeded'
+          : hasBudgetWarn
+            ? 'budget_warned'
+            : 'active';
+
+        this.db
+          .prepare(`
+            INSERT INTO sessions (
+              id, agent, workspace_path, model_name, status,
+              total_calls, blocked_calls, warned_calls, loop_alerts,
+              estimated_input_tokens, estimated_output_tokens, estimated_cost_usd,
+              budget_limit_usd, started_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `)
+          .run(
+            event.sessionId,
+            event.agent,
+            event.cwd,
+            event.modelName ?? null,
+            initialStatus,
+            blockedInc,
+            warnedInc,
+            loopInc,
+            result.estimatedInputTokens,
+            result.estimatedOutputTokens,
+            result.estimatedCostUsd,
+            budgetLimitUsd,
+            now,
+            now,
+          );
+      } else {
+        const nextStatus = hasBudgetExceeded
+          ? 'budget_exceeded'
+          : hasBudgetWarn && existing.status === 'active'
+            ? 'budget_warned'
+            : existing.status;
+
+        this.db
+          .prepare(`
+            UPDATE sessions
+            SET
+              model_name = COALESCE(?, model_name),
+              status = ?,
+              total_calls = total_calls + 1,
+              blocked_calls = blocked_calls + ?,
+              warned_calls = warned_calls + ?,
+              loop_alerts = loop_alerts + ?,
+              estimated_input_tokens = estimated_input_tokens + ?,
+              estimated_output_tokens = estimated_output_tokens + ?,
+              estimated_cost_usd = estimated_cost_usd + ?,
+              budget_limit_usd = ?,
+              updated_at = ?
+            WHERE id = ?
+          `)
+          .run(
+            event.modelName ?? null,
+            nextStatus,
+            blockedInc,
+            warnedInc,
+            loopInc,
+            result.estimatedInputTokens,
+            result.estimatedOutputTokens,
+            result.estimatedCostUsd,
+            budgetLimitUsd,
+            now,
+            event.sessionId,
+          );
+      }
+
+      const insertEvent = this.db
+        .prepare(`
+          INSERT INTO tool_events (
+            session_id, tool_call_id, phase, tool_name, action_type, target,
+            normalized_hash, decision, matched_rule_id, reason, is_error,
+            error_summary, estimated_tokens, estimated_cost_usd, latency_ms, created_at
+          ) VALUES (?, ?, 'pre', ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?)
+        `)
+        .run(
+          event.sessionId,
+          event.toolCallId ?? null,
+          event.toolName,
+          event.actionType,
+          event.target,
+          normalizedHash,
+          result.decision,
+          result.matchedRuleId ?? null,
+          result.reason ?? null,
+          result.estimatedInputTokens + result.estimatedOutputTokens,
+          result.estimatedCostUsd,
+          latencyMs,
+          now,
+        );
+
+      const toolEventId = Number(insertEvent.lastInsertRowid);
+
+      if (result.alerts.length > 0) {
+        const alertStmt = this.db.prepare(`
+          INSERT INTO alerts (
+            session_id, tool_event_id, type, severity, rule_id, title, message, metadata_json, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+
+        for (const alert of result.alerts) {
+          alertStmt.run(
+            event.sessionId,
+            toolEventId,
+            alert.type,
+            alert.severity,
+            alert.ruleId ?? null,
+            alert.title,
+            alert.message,
+            alert.metadata ? JSON.stringify(alert.metadata) : null,
+            now,
+          );
+        }
+      }
+
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  recordPostToolEvent(
+    event: NormalizedHookEvent,
+    normalizedHash: string,
+    costEstimate: TokenCostEstimate,
+    budgetLimitUsd: number,
+  ): void {
+    const now = event.timestamp;
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const existing = this.getSession(event.sessionId);
+      if (!existing) {
+        this.db
+          .prepare(`
+            INSERT INTO sessions (
+              id, agent, workspace_path, model_name, status,
+              total_calls, blocked_calls, warned_calls, loop_alerts,
+              estimated_input_tokens, estimated_output_tokens, estimated_cost_usd,
+              budget_limit_usd, started_at, updated_at
+            ) VALUES (?, ?, ?, ?, 'active', 0, 0, 0, 0, ?, ?, ?, ?, ?, ?)
+          `)
+          .run(
+            event.sessionId,
+            event.agent,
+            event.cwd,
+            event.modelName ?? null,
+            costEstimate.inputTokens,
+            costEstimate.outputTokens,
+            costEstimate.costUsd,
+            budgetLimitUsd,
+            now,
+            now,
+          );
+      } else {
+        this.db
+          .prepare(`
+            UPDATE sessions
+            SET
+              estimated_input_tokens = estimated_input_tokens + ?,
+              estimated_output_tokens = estimated_output_tokens + ?,
+              estimated_cost_usd = estimated_cost_usd + ?,
+              updated_at = ?
+            WHERE id = ?
+          `)
+          .run(
+            costEstimate.inputTokens,
+            costEstimate.outputTokens,
+            costEstimate.costUsd,
+            now,
+            event.sessionId,
+          );
+      }
+
+      // Correlate with matching pre-tool event to attach error status
+      let updated = 0;
+      if (event.toolCallId) {
+        const res = this.db
+          .prepare(`
+            UPDATE tool_events
+            SET is_error = ?, error_summary = ?, estimated_tokens = estimated_tokens + ?, estimated_cost_usd = estimated_cost_usd + ?
+            WHERE session_id = ? AND tool_call_id = ? AND phase = 'pre'
+          `)
+          .run(
+            event.isError ? 1 : 0,
+            event.errorSummary ?? null,
+            costEstimate.inputTokens + costEstimate.outputTokens,
+            costEstimate.costUsd,
+            event.sessionId,
+            event.toolCallId,
+          );
+        updated = Number(res.changes);
+      }
+
+      if (updated === 0) {
+        // Fallback: update the most recent matching pre event for this session + hash
+        const latest = this.db
+          .prepare(`
+            SELECT id FROM tool_events
+            WHERE session_id = ? AND normalized_hash = ? AND phase = 'pre'
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1
+          `)
+          .get(event.sessionId, normalizedHash) as { id: number } | undefined;
+
+        if (latest) {
+          this.db
+            .prepare(`
+              UPDATE tool_events
+              SET is_error = ?, error_summary = ?, estimated_tokens = estimated_tokens + ?, estimated_cost_usd = estimated_cost_usd + ?
+              WHERE id = ?
+            `)
+            .run(
+              event.isError ? 1 : 0,
+              event.errorSummary ?? null,
+              costEstimate.inputTokens + costEstimate.outputTokens,
+              costEstimate.costUsd,
+              latest.id,
+            );
+        } else {
+          // Record standalone post event if PreToolUse wasn't captured
+          this.db
+            .prepare(`
+              INSERT INTO tool_events (
+                session_id, tool_call_id, phase, tool_name, action_type, target,
+                normalized_hash, decision, is_error, error_summary,
+                estimated_tokens, estimated_cost_usd, latency_ms, created_at
+              ) VALUES (?, ?, 'pre', ?, ?, ?, ?, 'allow', ?, ?, ?, ?, 0, ?)
+            `)
+            .run(
+              event.sessionId,
+              event.toolCallId ?? null,
+              event.toolName,
+              event.actionType,
+              event.target,
+              normalizedHash,
+              event.isError ? 1 : 0,
+              event.errorSummary ?? null,
+              costEstimate.inputTokens + costEstimate.outputTokens,
+              costEstimate.costUsd,
+              now,
+            );
+        }
+      }
+
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  getOverviewStats(): OverviewStats {
+    const sessionStats = this.db
+      .prepare(`
+        SELECT
+          COUNT(*) as total_sessions,
+          SUM(CASE WHEN status IN ('active', 'budget_warned') THEN 1 ELSE 0 END) as active_sessions,
+          COALESCE(SUM(total_calls), 0) as total_calls,
+          COALESCE(SUM(blocked_calls), 0) as blocked_calls,
+          COALESCE(SUM(warned_calls), 0) as warned_calls,
+          COALESCE(SUM(loop_alerts), 0) as loop_alerts,
+          COALESCE(SUM(estimated_cost_usd), 0.0) as total_cost_usd
+        FROM sessions
+      `)
+      .get() as {
+      total_sessions: number;
+      active_sessions: number | null;
+      total_calls: number;
+      blocked_calls: number;
+      warned_calls: number;
+      loop_alerts: number;
+      total_cost_usd: number;
+    };
+
+    const latencyRow = this.db
+      .prepare(`
+        SELECT COALESCE(AVG(latency_ms), 0) as avg_latency_ms
+        FROM (SELECT latency_ms FROM tool_events WHERE phase = 'pre' ORDER BY id DESC LIMIT 200)
+      `)
+      .get() as { avg_latency_ms: number };
+
+    return {
+      totalSessions: sessionStats.total_sessions,
+      activeSessions: sessionStats.active_sessions ?? 0,
+      totalCalls: sessionStats.total_calls,
+      blockedCalls: sessionStats.blocked_calls,
+      warnedCalls: sessionStats.warned_calls,
+      loopAlerts: sessionStats.loop_alerts,
+      totalCostUsd: Number(sessionStats.total_cost_usd.toFixed(4)),
+      avgLatencyMs: Number(latencyRow.avg_latency_ms.toFixed(1)),
+    };
+  }
+}

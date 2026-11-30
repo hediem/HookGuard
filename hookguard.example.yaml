@@ -1,0 +1,84 @@
+version: 1
+
+# enforce: actively block/warn matching tool calls
+# audit: log all findings without blocking agent execution
+mode: enforce
+
+# Built-in rule presets ("recommended" enables core destructive command & secret guards)
+presets:
+  - recommended
+
+# Custom security rules (evaluated in order; first matching block/warn/allow wins)
+rules:
+  - id: block-rm-rf
+    description: "Prevent recursive forced deletion"
+    target: command
+    match:
+      regex: "(^|[;&|]\\s*)rm\\s+-[a-zA-Z]*r[a-zA-Z]*f|rm\\s+-[a-zA-Z]*f[a-zA-Z]*r"
+    action: block
+    message: "Blocked destructive command (rm -rf). Run manually if intended."
+
+  - id: block-git-force-push
+    description: "Prevent force pushing to remote branches"
+    target: command
+    match:
+      regex: "\\bgit\\s+push\\b.*(--force|-f\\b|--force-with-lease)"
+    action: block
+    message: "Blocked git force push to protect remote history."
+
+  - id: block-git-reset-hard
+    description: "Prevent hard git resets that discard uncommitted work"
+    target: command
+    match:
+      prefix: "git reset --hard"
+    action: block
+    message: "Blocked 'git reset --hard'. Stash or commit changes first."
+
+  - id: protect-env-files
+    description: "Block reading sensitive .env and private key files"
+    target: file_read
+    match:
+      glob:
+        - "**/.env"
+        - "**/.env.*"
+        - "**/*.pem"
+        - "**/*.key"
+        - "**/*id_rsa*"
+    action: block
+    message: "Access to sensitive environment or key file blocked by HookGuard."
+
+  - id: warn-env-in-command
+    description: "Warn when shell commands inspect .env files"
+    target: command
+    match:
+      regex: "\\b(cat|type|Get-Content|head|tail|less|more)\\b.*\\.env\\b"
+    action: warn
+    message: "Shell command attempts to read a .env file."
+
+loop_detection:
+  enabled: true
+  # Block if the same normalized command fails N consecutive times with no intervening file edits
+  max_repeated_failures: 3
+  # Block if the same normalized command runs more than N times within command_window_seconds
+  max_same_command: 5
+  command_window_seconds: 180
+  # Detect file thrashing: editing the same file N+ times within file_thrash_window_seconds
+  file_thrash_threshold: 6
+  file_thrash_window_seconds: 120
+  action: block
+
+budget:
+  enabled: true
+  session_limit_usd: 5.0
+  warn_at_percent: 80
+  block_at_percent: 100
+  on_exceed: block
+  estimation:
+    chars_per_token: 4
+    base_step_input_tokens: 1500
+    default_input_cost_per_1m: 3.0
+    default_output_cost_per_1m: 15.0
+
+ui:
+  host: "127.0.0.1"
+  port: 4317

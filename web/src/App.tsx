@@ -1,0 +1,503 @@
+import {
+  Activity,
+  AlertTriangle,
+  DollarSign,
+  FileCode2,
+  Gauge,
+  LayoutDashboard,
+  RefreshCw,
+  Repeat,
+  ShieldAlert,
+  ShieldCheck,
+  Terminal,
+} from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  api,
+  type AlertRecord,
+  type OverviewResponse,
+  type SessionRecord,
+  type ToolEventRecord,
+} from './api/client';
+import { BudgetChart } from './components/BudgetChart';
+import { RulesEditor } from './components/RulesEditor';
+
+type Tab = 'overview' | 'sessions' | 'alerts' | 'rules';
+
+function timeAgo(ts: number): string {
+  const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (sec < 60) return `${sec}s ago`;
+  if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
+  if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
+  return `${Math.floor(sec / 86400)}d ago`;
+}
+
+function DecisionBadge({ decision }: { decision: string }) {
+  const styles =
+    decision === 'block'
+      ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+      : decision === 'warn'
+        ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+        : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
+
+  return (
+    <span className={`inline-flex items-center rounded px-2 py-0.5 text-[11px] font-mono uppercase border ${styles}`}>
+      {decision}
+    </span>
+  );
+}
+
+function SeverityBadge({ severity }: { severity: string }) {
+  const styles =
+    severity === 'critical'
+      ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+      : severity === 'warn'
+        ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+        : 'bg-sky-500/15 text-sky-300 border-sky-500/30';
+
+  return (
+    <span className={`inline-flex items-center rounded px-2 py-0.5 text-[11px] font-mono uppercase border ${styles}`}>
+      {severity}
+    </span>
+  );
+}
+
+export const App: React.FC = () => {
+  const initialTab = (() => {
+    const param = new URLSearchParams(window.location.search).get('tab');
+    if (param === 'overview' || param === 'sessions' || param === 'alerts' || param === 'rules') {
+      return param;
+    }
+    return 'overview';
+  })();
+  const [tab, setTab] = useState<Tab>(initialTab);
+  const [overview, setOverview] = useState<OverviewResponse | null>(null);
+  const [sessions, setSessions] = useState<SessionRecord[]>([]);
+  const [alerts, setAlerts] = useState<AlertRecord[]>([]);
+  const [blockedEvents, setBlockedEvents] = useState<ToolEventRecord[]>([]);
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [sessionEvents, setSessionEvents] = useState<ToolEventRecord[]>([]);
+  const [alertFilter, setAlertFilter] = useState<string>('all');
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [loading, setLoading] = useState(false);
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [ov, sess, al, blk] = await Promise.all([
+        api.getOverview(),
+        api.getSessions(50),
+        api.getAlerts({ limit: 100 }),
+        api.getEvents({ decision: 'block', limit: 30 }),
+      ]);
+      setOverview(ov);
+      setSessions(sess.sessions);
+      setAlerts(al.alerts);
+      setBlockedEvents(blk.events);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const id = setInterval(loadAll, 5000);
+    return () => clearInterval(id);
+  }, [autoRefresh, loadAll]);
+
+  useEffect(() => {
+    if (!selectedSessionId) {
+      setSessionEvents([]);
+      return;
+    }
+    api.getEvents({ sessionId: selectedSessionId, limit: 100 }).then((res) => {
+      setSessionEvents(res.events);
+    });
+  }, [selectedSessionId, sessions]);
+
+  const filteredAlerts =
+    alertFilter === 'all' ? alerts : alerts.filter((a) => a.type === alertFilter);
+
+  const navItems: Array<{ id: Tab; label: string; icon: React.ReactNode }> = [
+    { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
+    { id: 'sessions', label: 'Sessions', icon: <Terminal className="h-4 w-4" /> },
+    { id: 'alerts', label: 'Alerts & Loops', icon: <ShieldAlert className="h-4 w-4" /> },
+    { id: 'rules', label: 'Rules (YAML)', icon: <FileCode2 className="h-4 w-4" /> },
+  ];
+
+  return (
+    <div className="flex min-h-screen bg-canvas text-zinc-100">
+      {/* Sidebar */}
+      <aside className="w-60 shrink-0 border-r border-border bg-surface/60 px-3 py-5 flex flex-col justify-between">
+        <div>
+          <div className="flex items-center gap-2.5 px-3 pb-6">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-indigo-400">
+              <ShieldCheck className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="text-sm font-semibold tracking-tight text-zinc-100">HookGuard</div>
+              <div className="text-[11px] text-zinc-500">Local Agent Guardrails</div>
+            </div>
+          </div>
+
+          <nav className="space-y-1">
+            {navItems.map((item) => {
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => setTab(item.id)}
+                  className={`flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-xs font-medium transition-colors ${
+                    active
+                      ? 'bg-elevated text-zinc-100 border border-border'
+                      : 'text-zinc-400 hover:bg-elevated/50 hover:text-zinc-200 border border-transparent'
+                  }`}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                  {item.id === 'alerts' && alerts.length > 0 && (
+                    <span className="ml-auto rounded-full bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-mono text-rose-300">
+                      {alerts.length}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        <div className="space-y-2 border-t border-border pt-4 px-2 text-[11px] text-zinc-500">
+          <div className="flex items-center justify-between">
+            <span>Mode</span>
+            <span
+              className={`font-mono uppercase px-1.5 py-0.5 rounded text-[10px] border ${
+                overview?.mode === 'enforce'
+                  ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                  : 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+              }`}
+            >
+              {overview?.mode ?? 'enforce'}
+            </span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span>Avg Overhead</span>
+            <span className="font-mono text-zinc-300">
+              {overview?.overview.avgLatencyMs ?? 0}ms
+            </span>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <main className="flex-1 overflow-y-auto">
+        <header className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-canvas/85 backdrop-blur px-8 py-4">
+          <div>
+            <h1 className="text-base font-semibold tracking-tight text-zinc-100 capitalize">
+              {tab === 'rules' ? 'Rules & Configuration' : tab === 'alerts' ? 'Alerts & Loop Detection' : tab}
+            </h1>
+            <p className="text-xs text-zinc-500">
+              SQLite: <span className="font-mono">{overview?.dbPath ?? '~/.hookguard/data.db'}</span>
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <label className="flex items-center gap-2 text-xs text-zinc-400 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoRefresh}
+                onChange={(e) => setAutoRefresh(e.target.checked)}
+                className="rounded border-border bg-surface text-indigo-500 focus:ring-0"
+              />
+              Live (5s)
+            </label>
+            <button
+              onClick={loadAll}
+              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-3 py-1.5 text-xs font-medium text-zinc-300 hover:bg-elevated transition-colors"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+          </div>
+        </header>
+
+        <div className="p-8 max-w-6xl mx-auto space-y-8">
+          {tab === 'overview' && (
+            <>
+              {/* KPI Cards */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <StatCard
+                  label="Tool Calls Inspected"
+                  value={String(overview?.overview.totalCalls ?? 0)}
+                  sub={`${overview?.overview.totalSessions ?? 0} recorded sessions`}
+                  icon={<Activity className="h-4 w-4 text-indigo-400" />}
+                />
+                <StatCard
+                  label="Blocked Commands"
+                  value={String(overview?.overview.blockedCalls ?? 0)}
+                  sub={`${overview?.overview.warnedCalls ?? 0} warnings issued`}
+                  icon={<ShieldAlert className="h-4 w-4 text-rose-400" />}
+                />
+                <StatCard
+                  label="Loop Alerts"
+                  value={String(overview?.overview.loopAlerts ?? 0)}
+                  sub="Thrashing & failed retries"
+                  icon={<Repeat className="h-4 w-4 text-amber-400" />}
+                />
+                <StatCard
+                  label="Est. Session Spend"
+                  value={`$${(overview?.overview.totalCostUsd ?? 0).toFixed(4)}`}
+                  sub={`Avg hook latency: ${overview?.overview.avgLatencyMs ?? 0}ms`}
+                  icon={<DollarSign className="h-4 w-4 text-emerald-400" />}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                {/* Session Budget Chart */}
+                <section className="rounded-xl border border-border bg-surface p-5">
+                  <div className="mb-4 flex items-center justify-between">
+                    <div>
+                      <h2 className="text-sm font-semibold text-zinc-100">Session Budget Usage</h2>
+                      <p className="text-xs text-zinc-500">
+                        Estimated cost per session vs configured cap
+                      </p>
+                    </div>
+                    <Gauge className="h-4 w-4 text-zinc-500" />
+                  </div>
+                  <BudgetChart sessions={sessions} />
+                </section>
+
+                {/* Recent Blocked Calls */}
+                <section className="rounded-xl border border-border bg-surface p-5">
+                  <div className="mb-4 flex items-center justify-between">
+                    <div>
+                      <h2 className="text-sm font-semibold text-zinc-100">Recent Blocked Actions</h2>
+                      <p className="text-xs text-zinc-500">Stopped before execution</p>
+                    </div>
+                    <AlertTriangle className="h-4 w-4 text-rose-400" />
+                  </div>
+                  {blockedEvents.length === 0 ? (
+                    <div className="flex h-48 items-center justify-center rounded-lg border border-dashed border-border text-sm text-zinc-500">
+                      No blocked actions recorded.
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                      {blockedEvents.slice(0, 8).map((ev) => (
+                        <div
+                          key={ev.id}
+                          className="rounded-lg border border-border bg-elevated/50 p-3 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono font-medium text-rose-300 truncate">
+                              {ev.target}
+                            </span>
+                            <span className="text-[11px] text-zinc-500 shrink-0">
+                              {timeAgo(ev.created_at)}
+                            </span>
+                          </div>
+                          <div className="mt-1 text-zinc-400">{ev.reason}</div>
+                          <div className="mt-1.5 flex items-center gap-2 text-[10px] font-mono text-zinc-500">
+                            <span>rule: {ev.matched_rule_id ?? 'guard'}</span>
+                            <span>•</span>
+                            <span>{ev.tool_name}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </div>
+            </>
+          )}
+
+          {tab === 'sessions' && (
+            <div className="space-y-6">
+              <div className="rounded-xl border border-border bg-surface overflow-hidden">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-border bg-elevated/60 text-zinc-400">
+                    <tr>
+                      <th className="px-4 py-3 font-medium">Session ID</th>
+                      <th className="px-4 py-3 font-medium">Agent</th>
+                      <th className="px-4 py-3 font-medium">Calls</th>
+                      <th className="px-4 py-3 font-medium">Blocked</th>
+                      <th className="px-4 py-3 font-medium">Loops</th>
+                      <th className="px-4 py-3 font-medium">Est. Cost</th>
+                      <th className="px-4 py-3 font-medium">Updated</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {sessions.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="px-4 py-10 text-center text-zinc-500">
+                          No sessions recorded yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      sessions.map((s) => (
+                        <tr
+                          key={s.id}
+                          onClick={() =>
+                            setSelectedSessionId(selectedSessionId === s.id ? null : s.id)
+                          }
+                          className={`cursor-pointer transition-colors hover:bg-elevated/50 ${
+                            selectedSessionId === s.id ? 'bg-indigo-500/10' : ''
+                          }`}
+                        >
+                          <td className="px-4 py-3 font-mono text-zinc-200 max-w-[220px] truncate">
+                            {s.id}
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className="rounded bg-elevated px-2 py-0.5 font-mono text-[11px] text-zinc-300 border border-border">
+                              {s.agent}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 font-mono text-zinc-300">{s.total_calls}</td>
+                          <td className="px-4 py-3 font-mono text-rose-300">{s.blocked_calls}</td>
+                          <td className="px-4 py-3 font-mono text-amber-300">{s.loop_alerts}</td>
+                          <td className="px-4 py-3 font-mono text-zinc-200">
+                            ${s.estimated_cost_usd.toFixed(4)} / ${s.budget_limit_usd.toFixed(2)}
+                          </td>
+                          <td className="px-4 py-3 text-zinc-500">{timeAgo(s.updated_at)}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {selectedSessionId && (
+                <div className="rounded-xl border border-border bg-surface p-5">
+                  <div className="mb-3 flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-zinc-100">
+                      Tool Timeline: <span className="font-mono text-indigo-300">{selectedSessionId}</span>
+                    </h3>
+                    <button
+                      onClick={() => setSelectedSessionId(null)}
+                      className="text-xs text-zinc-400 hover:text-zinc-200"
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <div className="space-y-2 max-h-96 overflow-y-auto">
+                    {sessionEvents.map((ev) => (
+                      <div
+                        key={ev.id}
+                        className="flex items-start justify-between gap-4 rounded-lg border border-border bg-elevated/40 px-3.5 py-2.5 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <DecisionBadge decision={ev.decision} />
+                            <span className="font-mono text-zinc-400">{ev.tool_name}</span>
+                            {ev.is_error === 1 && (
+                              <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-mono text-rose-300">
+                                ERROR
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 font-mono text-zinc-200 truncate">{ev.target}</div>
+                          {ev.reason && <div className="mt-1 text-zinc-400">{ev.reason}</div>}
+                        </div>
+                        <div className="text-right font-mono text-[11px] text-zinc-500 shrink-0">
+                          <div>{ev.latency_ms}ms</div>
+                          <div>{timeAgo(ev.created_at)}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'alerts' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center gap-2">
+                {['all', 'security_block', 'security_warn', 'loop_detected', 'file_thrash', 'budget_warn', 'budget_exceeded'].map(
+                  (type) => (
+                    <button
+                      key={type}
+                      onClick={() => setAlertFilter(type)}
+                      className={`rounded-md px-3 py-1.5 text-xs font-mono transition-colors border ${
+                        alertFilter === type
+                          ? 'bg-indigo-500/20 text-indigo-200 border-indigo-500/40'
+                          : 'bg-surface text-zinc-400 border-border hover:text-zinc-200'
+                      }`}
+                    >
+                      {type}
+                    </button>
+                  ),
+                )}
+              </div>
+
+              <div className="rounded-xl border border-border bg-surface overflow-hidden">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-border bg-elevated/60 text-zinc-400">
+                    <tr>
+                      <th className="px-4 py-3 font-medium">Severity</th>
+                      <th className="px-4 py-3 font-medium">Type</th>
+                      <th className="px-4 py-3 font-medium">Message</th>
+                      <th className="px-4 py-3 font-medium">Rule</th>
+                      <th className="px-4 py-3 font-medium">Time</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {filteredAlerts.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-10 text-center text-zinc-500">
+                          No matching alerts recorded.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredAlerts.map((a) => (
+                        <tr key={a.id} className="hover:bg-elevated/40">
+                          <td className="px-4 py-3">
+                            <SeverityBadge severity={a.severity} />
+                          </td>
+                          <td className="px-4 py-3 font-mono text-zinc-300">{a.type}</td>
+                          <td className="px-4 py-3 text-zinc-200 max-w-md">{a.message}</td>
+                          <td className="px-4 py-3 font-mono text-zinc-500">{a.rule_id ?? '-'}</td>
+                          <td className="px-4 py-3 text-zinc-500 whitespace-nowrap">
+                            {timeAgo(a.created_at)}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {tab === 'rules' && <RulesEditor onSaved={loadAll} />}
+        </div>
+      </main>
+    </div>
+  );
+};
+
+function StatCard({
+  label,
+  value,
+  sub,
+  icon,
+}: {
+  label: string;
+  value: string;
+  sub: string;
+  icon: React.ReactNode;
+}) {
+  return (
+    <div className="rounded-xl border border-border bg-surface p-5">
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-medium text-zinc-400">{label}</span>
+        {icon}
+      </div>
+      <div className="mt-3 text-2xl font-semibold tracking-tight font-mono text-zinc-100">
+        {value}
+      </div>
+      <div className="mt-1 text-xs text-zinc-500">{sub}</div>
+    </div>
+  );
+}

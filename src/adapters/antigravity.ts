@@ -1,0 +1,96 @@
+import {
+  classifyToolAction,
+  type EvaluationResult,
+  type HookAdapter,
+  type HookPhase,
+  type NormalizedHookEvent,
+} from './types.js';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export const antigravityAdapter: HookAdapter = {
+  name: 'antigravity',
+
+  matches(payload: Record<string, unknown>): boolean {
+    return (
+      typeof payload.conversationId === 'string' ||
+      isRecord(payload.toolCall) ||
+      typeof payload.hookEventName === 'string'
+    );
+  },
+
+  parse(payload: Record<string, unknown>, phaseOverride?: HookPhase): NormalizedHookEvent {
+    const eventName = typeof payload.hookEventName === 'string' ? payload.hookEventName : '';
+    const phase: HookPhase =
+      phaseOverride ?? (eventName === 'PostToolUse' ? 'post' : 'pre');
+
+    const sessionId =
+      typeof payload.conversationId === 'string' && payload.conversationId.length > 0
+        ? payload.conversationId
+        : 'antigravity-default-session';
+
+    const toolCall = isRecord(payload.toolCall) ? payload.toolCall : {};
+    const toolCallId = typeof toolCall.id === 'string' ? toolCall.id : undefined;
+    const toolName =
+      typeof toolCall.name === 'string' && toolCall.name.length > 0
+        ? toolCall.name
+        : 'unknown';
+    const args = isRecord(toolCall.args) ? toolCall.args : {};
+
+    const { actionType, target } = classifyToolAction(toolName, args);
+
+    const workspacePaths = Array.isArray(payload.workspacePaths) ? payload.workspacePaths : [];
+    const cwd =
+      typeof payload.cwd === 'string' && payload.cwd.length > 0
+        ? payload.cwd
+        : typeof workspacePaths[0] === 'string'
+          ? workspacePaths[0]
+          : process.cwd();
+
+    const modelName =
+      typeof payload.modelName === 'string' ? payload.modelName : undefined;
+
+    const rawInputChars = JSON.stringify(args).length;
+    const errorStr = typeof payload.error === 'string' ? payload.error.trim() : '';
+    const isError = errorStr.length > 0;
+    const rawOutputChars = errorStr.length;
+
+    return {
+      agent: 'antigravity',
+      phase,
+      sessionId,
+      toolCallId,
+      toolName,
+      actionType,
+      target,
+      cwd,
+      modelName,
+      rawInputChars,
+      rawOutputChars,
+      isError,
+      errorSummary: isError ? errorStr.slice(0, 300) : undefined,
+      timestamp: Date.now(),
+    };
+  },
+
+  formatPreToolResponse(result: EvaluationResult): Record<string, unknown> {
+    const decision =
+      result.decision === 'block'
+        ? 'deny'
+        : result.decision === 'warn'
+          ? 'force_ask'
+          : 'allow';
+
+    const response: Record<string, unknown> = { decision };
+    if (result.reason) {
+      response.reason = `[HookGuard] ${result.reason}`;
+    }
+    return response;
+  },
+
+  formatPostToolResponse(): Record<string, unknown> {
+    return {};
+  },
+};
