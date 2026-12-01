@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-indigo.svg)](./LICENSE)
 [![Node >= 22.5](https://img.shields.io/badge/Node-%3E%3D22.5-emerald.svg)](https://nodejs.org/)
-[![Tests](https://img.shields.io/badge/Tests-35%20passing-brightgreen.svg)](#development--contributing)
+[![Tests](https://img.shields.io/badge/Tests-55%20passing-brightgreen.svg)](#development--contributing)
 
 HookGuard runs locally as a synchronous lifecycle hook (**<50ms overhead**) in front of AI coding agents — **Claude Code**, **Antigravity**, **Cursor**, and **OpenAI Codex CLI**. It stops destructive commands, catches unproductive retry loops before they burn your token budget, and gives you a live local dashboard over SQLite.
 
@@ -228,7 +228,7 @@ hookguard CLI (bundled ESM hot path, <50ms)
 pnpm typecheck                  # TypeScript strict check (CLI/core)
 pnpm --dir web exec tsc --noEmit # TypeScript strict check (Dashboard UI)
 pnpm build                      # Build CLI bundle + React dashboard
-pnpm test                       # Run all 35 unit, storage, concurrency, server & E2E tests
+pnpm test                       # Run all 55 unit, storage, concurrency, server & E2E tests
 ```
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for guidelines on adding new agent adapters or rules.
