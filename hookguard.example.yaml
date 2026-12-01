@@ -4,7 +4,10 @@ version: 1
 # audit: log all findings without blocking agent execution
 mode: enforce
 
-# Built-in rule presets ("recommended" enables core destructive command & secret guards)
+# Built-in rule presets:
+#   - recommended: destructive commands, .env/key guards (with canonical realpath symlink resolution),
+#                  obfuscated/glob secret read blocking, git history secret-leak protection,
+#                  and config/hook tamper protection
 presets:
   - recommended
 
