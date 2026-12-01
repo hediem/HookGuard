@@ -5,7 +5,9 @@ version: 1
 mode: enforce
 
 # Built-in rule presets:
-#   - recommended: core destructive command & secret guards
+#   - recommended: destructive commands, .env/key guards (with canonical realpath symlink resolution),
+#                  obfuscated/glob secret read blocking, git history secret-leak protection,
+#                  and config/hook tamper protection
 #   - autonomous: strict human-authority boundaries (blocks git push, main merge,
 #                 WIP discard, VRT snapshot edits, and docker volume prune)
 presets:

@@ -63,6 +63,78 @@ export const RECOMMENDED_RULES: RuleConfig[] = [
     message: 'Blocked remote script piped directly to shell execution.',
   },
   {
+    id: 'block-symlink-sensitive-files',
+    description: 'Prevent creating symlinks or hardlinks pointing to .env or private key files',
+    enabled: true,
+    target: 'command',
+    match: {
+      regex:
+        '(^|[;&|]\\s*)ln\\s+[^;&|]*(?:-[a-zA-Z]*s|--symbolic)[^;&|]*(?:\\.env(?!\\.(?:example|sample|template)\\b)|\\.(?:pem|key)\\b|id_rsa)|\\bmklink\\b[^;&|]*(?:\\.env(?!\\.(?:example|sample|template)\\b)|\\.(?:pem|key)\\b|id_rsa)|\\bNew-Item\\b(?=[^;&|]*-ItemType\\s+[\'"]?(?:SymbolicLink|HardLink|Junction)[\'"]?)[^;&|]*(?:\\.env(?!\\.(?:example|sample|template)\\b)|\\.(?:pem|key)\\b|id_rsa)',
+      case_sensitive: false,
+    },
+    action: 'block',
+    message: 'Blocked creating a symlink/link to a sensitive .env or key file.',
+  },
+  {
+    id: 'block-git-history-secret-leak',
+    description: 'Prevent reading sensitive .env or key files from git history, diffs, or raw blobs',
+    enabled: true,
+    target: 'command',
+    match: {
+      regex:
+        '(^|[;&|]\\s*)git\\s+(?:cat-file\\b|(?:show|log|diff|blame|grep)\\b[^;&|]*(?:[:/\\\\\\s\'"]\\.env(?!\\.(?:example|sample|template)\\b)|(?:\\*|[\\w.-]+)\\.(?:pem|key)\\b|id_rsa))',
+      case_sensitive: false,
+    },
+    action: 'block',
+    message: 'Blocked reading sensitive files or raw blobs via git history/diff commands.',
+  },
+  {
+    id: 'protect-hookguard-files',
+    description: 'Prevent agents from modifying HookGuard config and hook registration files',
+    enabled: true,
+    target: 'file_write',
+    match: {
+      glob: [
+        '**/hookguard.yaml',
+        '**/hookguard.yml',
+        '**/.agents/hooks.json',
+        '**/.claude/settings.json',
+        '**/.cursor/hooks.json',
+        '**/.codex/hooks.json',
+        '**/.hookguard/**',
+      ],
+      case_sensitive: false,
+    },
+    action: 'block',
+    message: 'Modifying HookGuard config or agent hook registration files is blocked.',
+  },
+  {
+    id: 'block-hookguard-tamper-command',
+    description: 'Prevent shell commands from deleting or modifying HookGuard config and hook files',
+    enabled: true,
+    target: 'command',
+    match: {
+      regex:
+        '(?:\\b(?:rm|rmdir|unlink|mv|cp|truncate|chmod|chown|tee|Remove-Item|ri|del|erase|Move-Item|mi|ren|Rename-Item|Set-Content|sc|Add-Content|ac|Out-File|Clear-Content|clc)\\b|\\bsed\\s+[^;&|]*-i\\b|(?:>>?|1>|2>)\\s*)[^;&|]*(?:hookguard\\.ya?ml|\\.agents[/\\\\]hooks\\.json|\\.claude[/\\\\]settings\\.json|\\.cursor[/\\\\]hooks\\.json|\\.codex[/\\\\]hooks\\.json|(?:~|/|\\\\)\\.hookguard[/\\\\])',
+      case_sensitive: false,
+    },
+    action: 'block',
+    message: 'Shell command attempting to tamper with HookGuard config or hook files was blocked.',
+  },
+  {
+    id: 'block-obfuscated-secret-read',
+    description: 'Block shell commands using globs or obfuscation to read .env or private key files',
+    enabled: true,
+    target: 'command',
+    match: {
+      regex:
+        '\\b(cat|type|Get-Content|gc|head|tail|less|more|grep|Select-String|sed|awk|nl|bat|strings|base64|xxd|od)\\b[^;&|]*(?:\\.e(?:n(?:v)?[*?\\[]|[*?\\[])|\\.env\\.\\*|\\.[\'"\\\\]+e|\\.e[\'"\\\\]+n|\\.en[\'"\\\\]+v|[*?\\[]\\.(?:pem|key)\\b|[*?\\[]id_rsa|id_rsa[*?\\[])',
+      case_sensitive: false,
+    },
+    action: 'block',
+    message: 'Blocked shell command using wildcard/obfuscation to read sensitive .env or key files.',
+  },
+  {
     id: 'protect-env-files',
     description: 'Block reading or overwriting sensitive .env and private key files',
     enabled: true,
@@ -80,7 +152,8 @@ export const RECOMMENDED_RULES: RuleConfig[] = [
     enabled: true,
     target: 'command',
     match: {
-      regex: '\\b(cat|type|Get-Content|gc|head|tail|less|more|grep|Select-String|sed|awk)\\b.*\\.env\\b',
+      regex:
+        '\\b(cat|type|Get-Content|gc|head|tail|less|more|grep|Select-String|sed|awk)\\b[^;&|]*\\.env(?!\\.(?:example|sample|template)\\b)',
       case_sensitive: false,
     },
     action: 'warn',
