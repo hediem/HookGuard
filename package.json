@@ -2,8 +2,32 @@
   "name": "hookguard",
   "version": "0.2.0",
   "description": "Lightweight local guardrail, loop detector, and token budget controller for AI coding agents",
+  "keywords": [
+    "ai-agents",
+    "guardrails",
+    "claude-code",
+    "cursor",
+    "codex",
+    "antigravity",
+    "hooks",
+    "security",
+    "loop-detection",
+    "token-budget",
+    "cli"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hediem/HookGuard.git"
+  },
+  "homepage": "https://github.com/hediem/HookGuard#readme",
+  "bugs": {
+    "url": "https://github.com/hediem/HookGuard/issues"
+  },
   "type": "module",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=22.5.0"
   },
@@ -13,7 +37,8 @@
   "files": [
     "dist",
     "hookguard.example.yaml",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "build:cli": "tsup",
@@ -22,7 +47,8 @@
     "dev:ui": "pnpm --dir web dev",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "prepublishOnly": "pnpm run typecheck && pnpm --dir web exec tsc --noEmit && pnpm run build && pnpm test"
   },
   "dependencies": {
     "yaml": "^2.7.0",
