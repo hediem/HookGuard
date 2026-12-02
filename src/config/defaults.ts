@@ -224,6 +224,108 @@ export const AUTONOMOUS_RULES: RuleConfig[] = [
   },
 ];
 
+export const DATABASE_SAFE_RULES: RuleConfig[] = [
+  {
+    id: 'db-block-drop',
+    description: 'Prevent destructive DROP TABLE / DATABASE / SCHEMA statements',
+    enabled: true,
+    target: 'command',
+    match: {
+      regex: '\\bDROP\\s+(?:TABLE|DATABASE|SCHEMA)\\b',
+      case_sensitive: false,
+    },
+    action: 'block',
+    message: 'Database-safe preset blocked destructive DROP statement.',
+  },
+  {
+    id: 'db-block-truncate',
+    description: 'Prevent SQL TRUNCATE TABLE statements',
+    enabled: true,
+    target: 'command',
+    match: {
+      regex: '\\bTRUNCATE\\s+(?!-)(?:TABLE\\s+)?["\'`\\[\\w.]+',
+      case_sensitive: false,
+    },
+    action: 'block',
+    message: 'Database-safe preset blocked SQL TRUNCATE statement.',
+  },
+  {
+    id: 'db-block-delete-no-where',
+    description: 'Prevent unqualified DELETE FROM statements without a WHERE clause',
+    enabled: true,
+    target: 'command',
+    match: {
+      regex: '\\bDELETE\\s+FROM\\s+["\'`\\[\\w.]+(?:\\s*;|\\s*["\']|\\s*$)',
+      case_sensitive: false,
+    },
+    action: 'block',
+    message: 'Database-safe preset blocked DELETE FROM without a WHERE clause.',
+  },
+  {
+    id: 'db-block-prisma-reset',
+    description: 'Prevent destructive Prisma/migration reset commands',
+    enabled: true,
+    target: 'command',
+    match: {
+      regex: '\\bprisma\\s+migrate\\s+reset\\b|\\bdrizzle-kit\\s+drop\\b|\\bknex\\s+migrate:rollback\\s+--all\\b',
+      case_sensitive: false,
+    },
+    action: 'block',
+    message: 'Database-safe preset blocked destructive database migration reset command.',
+  },
+];
+
+export const CLOUD_SAFE_RULES: RuleConfig[] = [
+  {
+    id: 'cloud-block-terraform-destroy',
+    description: 'Prevent Terraform/OpenTofu infrastructure destruction',
+    enabled: true,
+    target: 'command',
+    match: {
+      regex: '\\b(?:terraform|tofu)\\s+(?:destroy\\b|apply\\b[^;&|]*-destroy\\b)',
+      case_sensitive: false,
+    },
+    action: 'block',
+    message: 'Cloud-safe preset blocked Terraform/OpenTofu destroy command.',
+  },
+  {
+    id: 'cloud-block-kubectl-delete-bulk',
+    description: 'Prevent deleting Kubernetes namespaces or bulk deleting resources',
+    enabled: true,
+    target: 'command',
+    match: {
+      regex: '\\bkubectl\\s+delete\\b[^;&|]*(?:\\b(?:ns|namespace|namespaces)\\b|--all\\b|--all-namespaces\\b|\\s-A(?:\\s|$))',
+      case_sensitive: false,
+    },
+    action: 'block',
+    message: 'Cloud-safe preset blocked destructive Kubernetes namespace or bulk delete command.',
+  },
+  {
+    id: 'cloud-block-aws-s3-rm-recursive',
+    description: 'Prevent recursive AWS S3 deletion or forced bucket removal',
+    enabled: true,
+    target: 'command',
+    match: {
+      regex: '\\baws\\s+s3\\s+(?:rm\\b[^;&|]*--recursive\\b|rb\\b[^;&|]*--force\\b)',
+      case_sensitive: false,
+    },
+    action: 'block',
+    message: 'Cloud-safe preset blocked recursive AWS S3 deletion or forced bucket removal.',
+  },
+  {
+    id: 'cloud-block-docker-compose-down-volumes',
+    description: 'Prevent docker compose down with volume deletion (-v / --volumes)',
+    enabled: true,
+    target: 'command',
+    match: {
+      regex: '\\bdocker(?:\\s+compose|-compose)\\s+down\\b[^;&|]*(?:\\s-[a-zA-Z]*v\\b|\\s--volumes\\b)',
+      case_sensitive: false,
+    },
+    action: 'block',
+    message: 'Cloud-safe preset blocked docker compose down with volume deletion.',
+  },
+];
+
 export function getDefaultConfig(): HookGuardConfig {
   return HookGuardConfigSchema.parse({});
 }
@@ -239,6 +341,18 @@ export function resolveEffectiveRules(config: HookGuardConfig): RuleConfig[] {
 
   if (config.presets.includes('autonomous')) {
     for (const rule of AUTONOMOUS_RULES) {
+      byId.set(rule.id, rule);
+    }
+  }
+
+  if (config.presets.includes('database-safe')) {
+    for (const rule of DATABASE_SAFE_RULES) {
+      byId.set(rule.id, rule);
+    }
+  }
+
+  if (config.presets.includes('cloud-safe')) {
+    for (const rule of CLOUD_SAFE_RULES) {
       byId.set(rule.id, rule);
     }
   }

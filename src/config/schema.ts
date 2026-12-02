@@ -151,7 +151,9 @@ export const UiConfigSchema = z.object({
 export const HookGuardConfigSchema = z.object({
   version: z.literal(1).default(1),
   mode: z.enum(['enforce', 'audit']).default('enforce'),
-  presets: z.array(z.enum(['recommended', 'autonomous'])).default(['recommended']),
+  presets: z
+    .array(z.enum(['recommended', 'autonomous', 'database-safe', 'cloud-safe']))
+    .default(['recommended']),
   rules: z.array(RuleSchema).default([]),
   loop_detection: LoopDetectionSchema.default({}),
   budget: BudgetSchema.default({}),
