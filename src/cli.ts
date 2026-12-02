@@ -1,6 +1,7 @@
 import { parseArgs } from 'node:util';
 import type { AgentType } from './adapters/types.js';
 import { runCheckCommand } from './commands/check.js';
+import { runDoctorCommand } from './commands/doctor.js';
 import { runInitCommand, type InitTarget } from './commands/init.js';
 import { runLogCommand } from './commands/log.js';
 import { runStatusCommand } from './commands/status.js';
@@ -16,6 +17,7 @@ Commands:
   check     Evaluate a PreToolUse hook payload from stdin and output JSON decision
   log       Record a PostToolUse hook payload from stdin to SQLite
   status    Display recent sessions, budget usage, blocked commands, and alerts
+  doctor    Verify runtime, PATH, hook files, config validity, SQLite health, and run a self-test
   ui        Launch the local web dashboard (default: http://127.0.0.1:4317)
 
 Options:
@@ -109,6 +111,12 @@ async function main(): Promise<void> {
       await runStatusCommand({
         json: Boolean(values.json),
         limit: typeof values.limit === 'string' ? Number(values.limit) : undefined,
+        configPath,
+      });
+      break;
+    case 'doctor':
+      await runDoctorCommand({
+        json: Boolean(values.json),
         configPath,
       });
       break;

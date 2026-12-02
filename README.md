@@ -74,6 +74,20 @@ Developers running autonomous coding agents hit three recurring problems:
 - **Node.js >= 22.5** (uses built-in `node:sqlite` — no `node-gyp` / C++ compilation required)
 - `pnpm` (for building from source)
 
+### Install via npm (Zero-Friction)
+
+```bash
+npm install -g hookguard
+hookguard init
+hookguard doctor
+```
+
+Or run directly with `npx`:
+
+```bash
+npx hookguard init
+```
+
 ### Install & Build from Source
 
 ```bash
@@ -128,6 +142,7 @@ Make sure `hookguard` is available on your `PATH` (via `npm link` / global insta
 | `hookguard check` | `PreToolUse` hook handler — reads JSON from `stdin`, evaluates rules/loops/budget, writes JSON decision to `stdout` |
 | `hookguard log` | `PostToolUse` hook handler — correlates execution result/errors and updates session cost in SQLite |
 | `hookguard status` | Print a terminal summary of recent sessions, blocked calls, loops, spend, and latency (`--json` supported) |
+| `hookguard doctor` | Verify Node.js runtime, PATH, agent hook registrations, `hookguard.yaml` validity, SQLite health, and run a synthetic self-test (`--json` supported) |
 | `hookguard ui` | Launch the local web dashboard at `http://127.0.0.1:4317` |
 
 ### Testing Hooks Manually
