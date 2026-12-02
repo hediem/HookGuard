@@ -10,9 +10,13 @@ mode: enforce
 #                  and config/hook tamper protection
 #   - autonomous: strict human-authority boundaries (blocks git push, main merge,
 #                 WIP discard, VRT snapshot edits, and docker volume prune)
+#   - database-safe: blocks DROP TABLE/DATABASE, TRUNCATE, DELETE without WHERE, prisma migrate reset
+#   - cloud-safe: blocks terraform destroy, kubectl delete ns/--all, aws s3 rm --recursive, docker compose down -v
 presets:
   - recommended
   # - autonomous
+  # - database-safe
+  # - cloud-safe
 
 # Custom security rules (evaluated in order; first matching block/warn/allow wins)
 rules:
