@@ -89,6 +89,10 @@ export const cursorAdapter: HookAdapter = {
           : process.cwd();
 
     const modelName = typeof payload.model === 'string' ? payload.model : undefined;
+    const transcriptPath =
+      typeof payload.transcript_path === 'string' && payload.transcript_path.length > 0
+        ? payload.transcript_path
+        : undefined;
 
     const exitCode =
       typeof payload.exit_code === 'number'
@@ -117,6 +121,7 @@ export const cursorAdapter: HookAdapter = {
       toolName,
       actionType,
       target,
+      transcriptPath,
       cwd,
       modelName,
       rawInputChars: JSON.stringify(payload).length,

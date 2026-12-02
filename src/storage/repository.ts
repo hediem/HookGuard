@@ -21,6 +21,8 @@ export interface SessionRecord {
   estimated_output_tokens: number;
   estimated_cost_usd: number;
   budget_limit_usd: number;
+  usage_source?: string;
+  usage_watermark_json?: string | null;
   started_at: number;
   updated_at: number;
 }
@@ -384,6 +386,7 @@ export class HookGuardRepository {
     normalizedHash: string,
     costEstimate: TokenCostEstimate,
     budgetLimitUsd: number,
+    exactUsage?: { watermarkJson: string; replaceSessionTotals?: boolean },
   ): void {
     const now = event.timestamp;
     const projectId = resolveProjectId(event.cwd);
@@ -398,8 +401,8 @@ export class HookGuardRepository {
               id, agent, workspace_path, project_id, model_name, status,
               total_calls, blocked_calls, warned_calls, loop_alerts,
               estimated_input_tokens, estimated_cached_tokens, estimated_output_tokens, estimated_cost_usd,
-              budget_limit_usd, started_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, 'active', 0, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?)
+              budget_limit_usd, usage_source, usage_watermark_json, started_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, 'active', 0, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `)
           .run(
             event.sessionId,
@@ -412,8 +415,37 @@ export class HookGuardRepository {
             costEstimate.outputTokens,
             costEstimate.costUsd,
             budgetLimitUsd,
+            exactUsage ? 'exact' : 'estimated',
+            exactUsage?.watermarkJson ?? null,
             now,
             now,
+          );
+      } else if (exactUsage?.replaceSessionTotals) {
+        // First exact usage ingestion for a session that previously accumulated estimates:
+        // replace estimated totals with exact cumulative totals to avoid double-counting.
+        this.db
+          .prepare(`
+            UPDATE sessions
+            SET
+              project_id = COALESCE(project_id, ?),
+              estimated_input_tokens = ?,
+              estimated_cached_tokens = ?,
+              estimated_output_tokens = ?,
+              estimated_cost_usd = ?,
+              usage_source = 'exact',
+              usage_watermark_json = ?,
+              updated_at = ?
+            WHERE id = ?
+          `)
+          .run(
+            projectId,
+            costEstimate.inputTokens,
+            costEstimate.cachedInputTokens,
+            costEstimate.outputTokens,
+            costEstimate.costUsd,
+            exactUsage.watermarkJson,
+            now,
+            event.sessionId,
           );
       } else {
         this.db
@@ -425,6 +457,8 @@ export class HookGuardRepository {
               estimated_cached_tokens = estimated_cached_tokens + ?,
               estimated_output_tokens = estimated_output_tokens + ?,
               estimated_cost_usd = estimated_cost_usd + ?,
+              usage_source = CASE WHEN ? IS NOT NULL THEN 'exact' ELSE usage_source END,
+              usage_watermark_json = COALESCE(?, usage_watermark_json),
               updated_at = ?
             WHERE id = ?
           `)
@@ -434,6 +468,8 @@ export class HookGuardRepository {
             costEstimate.cachedInputTokens,
             costEstimate.outputTokens,
             costEstimate.costUsd,
+            exactUsage?.watermarkJson ?? null,
+            exactUsage?.watermarkJson ?? null,
             now,
             event.sessionId,
           );

@@ -71,6 +71,15 @@ function ensureMigrations(db: DatabaseSync): void {
       'ALTER TABLE sessions ADD COLUMN estimated_cached_tokens INTEGER NOT NULL DEFAULT 0;',
     );
   }
+  if (!sessionCols.has('usage_source')) {
+    execWithRetry(
+      db,
+      "ALTER TABLE sessions ADD COLUMN usage_source TEXT NOT NULL DEFAULT 'estimated';",
+    );
+  }
+  if (!sessionCols.has('usage_watermark_json')) {
+    execWithRetry(db, 'ALTER TABLE sessions ADD COLUMN usage_watermark_json TEXT;');
+  }
 
   const eventCols = getColumnNames(db, 'tool_events');
   if (!eventCols.has('completed_at')) {

@@ -15,6 +15,7 @@ export interface NormalizedHookEvent {
   actionType: ActionType;
   target: string;
   contentPreview?: string;
+  transcriptPath?: string;
   cwd: string;
   modelName?: string;
   rawInputChars: number;

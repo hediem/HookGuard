@@ -68,6 +68,7 @@ export const BudgetSchema = z.object({
   max_calls_per_session: z.number().int().min(1).optional(),
   warn_calls_at_percent: z.number().min(1).max(100).default(80),
   safe_pause_guidance: z.boolean().default(true),
+  exact_usage_ingestion: z.boolean().default(true),
   estimation: BudgetEstimationSchema.default({}),
 });
 

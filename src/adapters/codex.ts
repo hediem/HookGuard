@@ -88,6 +88,11 @@ export const codexAdapter: HookAdapter = {
         : process.cwd();
 
     const modelName = typeof payload.model === 'string' ? payload.model : undefined;
+    const transcriptPath =
+      (typeof payload.transcript_path === 'string' && payload.transcript_path) ||
+      (typeof payload.rollout_path === 'string' && payload.rollout_path) ||
+      (typeof payload.session_log_path === 'string' && payload.session_log_path) ||
+      undefined;
 
     const rawInputChars = JSON.stringify(toolInput).length;
     const rawOutputChars =
@@ -104,6 +109,7 @@ export const codexAdapter: HookAdapter = {
       actionType,
       target,
       contentPreview,
+      transcriptPath,
       cwd,
       modelName,
       rawInputChars,

@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   estimated_output_tokens INTEGER NOT NULL DEFAULT 0,
   estimated_cost_usd REAL NOT NULL DEFAULT 0.0,
   budget_limit_usd REAL NOT NULL DEFAULT 5.0,
+  usage_source TEXT NOT NULL DEFAULT 'estimated',
+  usage_watermark_json TEXT,
   started_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
