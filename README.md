@@ -82,7 +82,7 @@ Developers running autonomous coding agents hit three recurring problems:
 ### Install via npm (Zero-Friction)
 
 ```bash
-npm install -g hookguard
+npm install -g hookguard-cli
 hookguard init
 hookguard doctor
 ```
@@ -90,7 +90,7 @@ hookguard doctor
 Or run directly with `npx`:
 
 ```bash
-npx hookguard init
+npx hookguard-cli init
 ```
 
 ### Install & Build from Source

@@ -98,7 +98,7 @@ export function runDoctorDiagnostics(options: DoctorCommandOptions = {}): Doctor
     label: 'CLI on PATH',
     status: binPath ? 'pass' : 'warn',
     detail: binPath ? `Found at ${binPath}` : '"hookguard" not found on PATH',
-    hint: binPath ? undefined : 'Install globally with "npm i -g hookguard" or run "npm link".',
+    hint: binPath ? undefined : 'Install globally with "npm i -g hookguard-cli" or run "npm link".',
   });
 
   // 3. Configuration validation (hookguard.yaml)

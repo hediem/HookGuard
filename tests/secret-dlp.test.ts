@@ -116,8 +116,9 @@ describe('Secret / PII DLP Scanner', () => {
     expect(ignoredTest.triggered).toBe(false);
 
     // High-entropy hardcoded secret assignment should trigger when entropy_detection is enabled
+    const syntheticHighEntropy = ['a9F3kL8m', 'Q2xZ7pW4', 'vN6cR1tY', '5bH0jD8s'].join('');
     const highEntropy = scanTextForSecrets(
-      'const api_key = "a9F3kL8mQ2xZ7pW4vN6cR1tY5bH0jD8s";',
+      `const api_key = "${syntheticHighEntropy}";`,
       cfg,
     );
     expect(highEntropy?.detectorId).toBe('dlp-high-entropy-secret');
