@@ -79,6 +79,10 @@ export const claudeCodeAdapter: HookAdapter = {
 
     const modelName =
       typeof payload.model === 'string' ? payload.model : undefined;
+    const transcriptPath =
+      typeof payload.transcript_path === 'string' && payload.transcript_path.length > 0
+        ? payload.transcript_path
+        : undefined;
 
     const rawInputChars = JSON.stringify(toolInput).length;
     const rawOutputChars =
@@ -95,6 +99,7 @@ export const claudeCodeAdapter: HookAdapter = {
       actionType,
       target,
       contentPreview,
+      transcriptPath,
       cwd,
       modelName,
       rawInputChars,

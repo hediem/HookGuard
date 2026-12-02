@@ -4,6 +4,11 @@ import { getDefaultConfig } from '../config/defaults.js';
 import { loadConfig } from '../config/loader.js';
 import { estimateEventCost } from '../engine/budget.js';
 import { computeTargetHash } from '../engine/loop-detector.js';
+import {
+  computeExactUsageDelta,
+  parseSessionUsageFromJsonl,
+  type UsageWatermark,
+} from '../engine/usage-ingestor.js';
 import { openDatabase } from '../storage/db.js';
 import { HookGuardRepository } from '../storage/repository.js';
 import { readStdinJson } from '../utils/stdin.js';
@@ -39,13 +44,36 @@ export async function runLogCommand(options: LogCommandOptions = {}): Promise<vo
   try {
     const repo = new HookGuardRepository(db);
     const normalizedHash = computeTargetHash(event.actionType, event.target);
-    const costEstimate = estimateEventCost(event, config.budget);
+    let costEstimate = estimateEventCost(event, config.budget);
+    let exactUsage: { watermarkJson: string; replaceSessionTotals?: boolean } | undefined;
+
+    if (config.budget.exact_usage_ingestion && event.transcriptPath) {
+      const snapshot = parseSessionUsageFromJsonl(event.transcriptPath);
+      if (snapshot) {
+        const existingSession = repo.getSession(event.sessionId);
+        let prevWatermark: UsageWatermark | undefined;
+        if (existingSession?.usage_watermark_json) {
+          try {
+            prevWatermark = JSON.parse(existingSession.usage_watermark_json) as UsageWatermark;
+          } catch {
+            prevWatermark = undefined;
+          }
+        }
+        const deltaResult = computeExactUsageDelta(snapshot, prevWatermark, config.budget);
+        costEstimate = deltaResult.delta;
+        exactUsage = {
+          watermarkJson: JSON.stringify(deltaResult.watermark),
+          replaceSessionTotals: !prevWatermark && existingSession?.usage_source !== 'exact',
+        };
+      }
+    }
 
     repo.recordPostToolEvent(
       event,
       normalizedHash,
       costEstimate,
       config.budget.session_limit_usd,
+      exactUsage,
     );
 
     const response = adapter.formatPostToolResponse();

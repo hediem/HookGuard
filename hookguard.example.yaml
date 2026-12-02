@@ -87,6 +87,8 @@ budget:
   # max_calls_per_session: 250
   warn_calls_at_percent: 80
   safe_pause_guidance: true
+  # Ingest exact token/cost usage from local agent JSONL transcripts when available
+  exact_usage_ingestion: true
   estimation:
     chars_per_token: 4
     base_step_input_tokens: 1500
