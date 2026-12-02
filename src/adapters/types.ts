@@ -1,4 +1,13 @@
-export type AgentType = 'claude-code' | 'antigravity' | 'cursor' | 'codex' | 'generic';
+export type AgentType =
+  | 'claude-code'
+  | 'antigravity'
+  | 'cursor'
+  | 'codex'
+  | 'gemini-cli'
+  | 'opencode'
+  | 'windsurf'
+  | 'cline'
+  | 'generic';
 
 export type HookPhase = 'pre' | 'post';
 

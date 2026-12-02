@@ -3,7 +3,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_CONFIG_YAML } from '../config/defaults.js';
 
-export type InitTarget = 'all' | 'claude-code' | 'antigravity' | 'cursor' | 'codex';
+export type InitTarget =
+  | 'all'
+  | 'claude-code'
+  | 'antigravity'
+  | 'cursor'
+  | 'codex'
+  | 'gemini-cli'
+  | 'opencode'
+  | 'windsurf'
+  | 'cline';
 
 export interface InitCommandOptions {
   cwd?: string;
@@ -218,6 +227,139 @@ function installCodexHooks(hooksPath: string): boolean {
   return false;
 }
 
+function installGeminiCliHooks(settingsPath: string): boolean {
+  const doc = readJsonOrEmpty(settingsPath);
+  const hooks =
+    typeof doc.hooks === 'object' && doc.hooks !== null && !Array.isArray(doc.hooks)
+      ? (doc.hooks as Record<string, unknown>)
+      : {};
+
+  let changed = false;
+  const beforeList = Array.isArray(hooks.BeforeTool) ? [...hooks.BeforeTool] : [];
+  if (!hasHookGuardCommand(beforeList)) {
+    beforeList.push({
+      matcher: '*',
+      hooks: [{ type: 'command', command: 'hookguard check --adapter gemini-cli', timeout: 10 }],
+    });
+    hooks.BeforeTool = beforeList;
+    changed = true;
+  }
+
+  const afterList = Array.isArray(hooks.AfterTool) ? [...hooks.AfterTool] : [];
+  if (!hasHookGuardCommand(afterList)) {
+    afterList.push({
+      matcher: '*',
+      hooks: [{ type: 'command', command: 'hookguard log --adapter gemini-cli', timeout: 10 }],
+    });
+    hooks.AfterTool = afterList;
+    changed = true;
+  }
+
+  if (changed || !fs.existsSync(settingsPath)) {
+    doc.hooks = hooks;
+    writeJsonPretty(settingsPath, doc);
+    return true;
+  }
+  return false;
+}
+
+function installOpencodeHooks(hooksPath: string): boolean {
+  const doc = readJsonOrEmpty(hooksPath);
+  const hooks =
+    typeof doc.hooks === 'object' && doc.hooks !== null && !Array.isArray(doc.hooks)
+      ? (doc.hooks as Record<string, unknown>)
+      : {};
+
+  let changed = false;
+  const beforeList = Array.isArray(hooks['tool.execute.before'])
+    ? [...(hooks['tool.execute.before'] as unknown[])]
+    : [];
+  if (!hasHookGuardCommand(beforeList)) {
+    beforeList.push({ command: 'hookguard check --adapter opencode', timeout: 10 });
+    hooks['tool.execute.before'] = beforeList;
+    changed = true;
+  }
+
+  const afterList = Array.isArray(hooks['tool.execute.after'])
+    ? [...(hooks['tool.execute.after'] as unknown[])]
+    : [];
+  if (!hasHookGuardCommand(afterList)) {
+    afterList.push({ command: 'hookguard log --adapter opencode', timeout: 10 });
+    hooks['tool.execute.after'] = afterList;
+    changed = true;
+  }
+
+  if (changed || !fs.existsSync(hooksPath)) {
+    doc.hooks = hooks;
+    writeJsonPretty(hooksPath, doc);
+    return true;
+  }
+  return false;
+}
+
+function installWindsurfHooks(hooksPath: string): boolean {
+  const doc = readJsonOrEmpty(hooksPath);
+  const hooks =
+    typeof doc.hooks === 'object' && doc.hooks !== null && !Array.isArray(doc.hooks)
+      ? (doc.hooks as Record<string, unknown>)
+      : {};
+
+  const registrations: Array<{ event: string; command: string }> = [
+    { event: 'pre_run_command', command: 'hookguard check --adapter windsurf' },
+    { event: 'pre_read_code', command: 'hookguard check --adapter windsurf' },
+    { event: 'pre_write_code', command: 'hookguard check --adapter windsurf' },
+    { event: 'post_run_command', command: 'hookguard log --adapter windsurf' },
+    { event: 'post_write_code', command: 'hookguard log --adapter windsurf' },
+  ];
+
+  let changed = false;
+  for (const reg of registrations) {
+    const list = Array.isArray(hooks[reg.event]) ? [...(hooks[reg.event] as unknown[])] : [];
+    if (!hasHookGuardCommand(list)) {
+      list.push({ command: reg.command, show_output: true });
+      hooks[reg.event] = list;
+      changed = true;
+    }
+  }
+
+  if (changed || !fs.existsSync(hooksPath)) {
+    doc.hooks = hooks;
+    writeJsonPretty(hooksPath, doc);
+    return true;
+  }
+  return false;
+}
+
+function installClineHooks(hooksPath: string): boolean {
+  const doc = readJsonOrEmpty(hooksPath);
+  const hooks =
+    typeof doc.hooks === 'object' && doc.hooks !== null && !Array.isArray(doc.hooks)
+      ? (doc.hooks as Record<string, unknown>)
+      : {};
+
+  let changed = false;
+  const preList = Array.isArray(hooks.PreToolUse) ? [...hooks.PreToolUse] : [];
+  if (!hasHookGuardCommand(preList)) {
+    preList.push({ command: 'hookguard check --adapter cline', timeout: 10 });
+    hooks.PreToolUse = preList;
+    changed = true;
+  }
+
+  const postList = Array.isArray(hooks.PostToolUse) ? [...hooks.PostToolUse] : [];
+  if (!hasHookGuardCommand(postList)) {
+    postList.push({ command: 'hookguard log --adapter cline', timeout: 10 });
+    hooks.PostToolUse = postList;
+    changed = true;
+  }
+
+  if (changed || !fs.existsSync(hooksPath)) {
+    doc.hooks = hooks;
+    writeJsonPretty(hooksPath, doc);
+    return true;
+  }
+  return false;
+}
+
 export function initHookGuard(options: InitCommandOptions = {}): InitResult {
   const cwd = options.cwd ?? process.cwd();
   const agent = options.agent ?? 'all';
@@ -270,6 +412,42 @@ export function initHookGuard(options: InitCommandOptions = {}): InitResult {
       : path.join(cwd, '.codex', 'hooks.json');
     if (installCodexHooks(codexPath)) {
       updatedFiles.push(codexPath);
+    }
+  }
+
+  if (agent === 'gemini-cli') {
+    const geminiPath = options.global
+      ? path.join(os.homedir(), '.gemini', 'settings.json')
+      : path.join(cwd, '.gemini', 'settings.json');
+    if (installGeminiCliHooks(geminiPath)) {
+      updatedFiles.push(geminiPath);
+    }
+  }
+
+  if (agent === 'opencode') {
+    const opencodePath = options.global
+      ? path.join(os.homedir(), '.config', 'opencode', 'hooks.json')
+      : path.join(cwd, '.opencode', 'hooks.json');
+    if (installOpencodeHooks(opencodePath)) {
+      updatedFiles.push(opencodePath);
+    }
+  }
+
+  if (agent === 'windsurf') {
+    const windsurfPath = options.global
+      ? path.join(os.homedir(), '.codeium', 'windsurf', 'hooks.json')
+      : path.join(cwd, '.windsurf', 'hooks.json');
+    if (installWindsurfHooks(windsurfPath)) {
+      updatedFiles.push(windsurfPath);
+    }
+  }
+
+  if (agent === 'cline') {
+    const clinePath = options.global
+      ? path.join(os.homedir(), '.cline', 'hooks.json')
+      : path.join(cwd, '.clinerules', 'hooks', 'hooks.json');
+    if (installClineHooks(clinePath)) {
+      updatedFiles.push(clinePath);
     }
   }
 
