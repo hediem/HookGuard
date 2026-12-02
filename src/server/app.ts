@@ -3,10 +3,17 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import YAML from 'yaml';
 import { DEFAULT_CONFIG_YAML } from '../config/defaults.js';
 import { loadConfig, parseConfigYaml } from '../config/loader.js';
+import { HookGuardConfigSchema, type RuleConfig } from '../config/schema.js';
 import { openDatabase, resolveDatabasePath } from '../storage/db.js';
-import { HookGuardRepository } from '../storage/repository.js';
+import {
+  HookGuardRepository,
+  type AlertRecord,
+  type SessionRecord,
+  type ToolEventRecord,
+} from '../storage/repository.js';
 
 export interface DashboardServerOptions {
   host: string;
@@ -46,11 +53,108 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, PUT, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
     'Cache-Control': 'no-store',
   });
   res.end(payload);
+}
+
+function formatSessionAuditMarkdown(
+  session: SessionRecord,
+  events: ToolEventRecord[],
+  alerts: AlertRecord[],
+): string {
+  const lines: string[] = [];
+  lines.push(`# HookGuard Session Audit Report: \`${session.id}\``);
+  lines.push('');
+  lines.push('| Metric | Value |');
+  lines.push('| :--- | :--- |');
+  lines.push(`| Agent | \`${session.agent}\` |`);
+  lines.push(`| Workspace | \`${session.workspace_path}\` |`);
+  lines.push(`| Status | \`${session.status}\` |`);
+  lines.push(`| Total Tool Calls | ${session.total_calls} |`);
+  lines.push(`| Blocked / Warned | ${session.blocked_calls} / ${session.warned_calls} |`);
+  lines.push(`| Loop Alerts | ${session.loop_alerts} |`);
+  lines.push(
+    `| Spend (${session.usage_source ?? 'estimated'}) | $${session.estimated_cost_usd.toFixed(4)} / $${session.budget_limit_usd.toFixed(2)} |`,
+  );
+  lines.push(`| Started | ${new Date(session.started_at).toISOString()} |`);
+  lines.push(`| Last Updated | ${new Date(session.updated_at).toISOString()} |`);
+  lines.push('');
+
+  lines.push(`## Alerts (${alerts.length})`);
+  if (alerts.length === 0) {
+    lines.push('_No alerts recorded._');
+  } else {
+    for (const a of alerts) {
+      lines.push(`- **[${a.severity.toUpperCase()}]** \`${a.type}\` (\`${a.rule_id ?? '-'}\`): ${a.message}`);
+    }
+  }
+  lines.push('');
+
+  lines.push(`## Tool Timeline (${events.length})`);
+  if (events.length === 0) {
+    lines.push('_No tool events recorded._');
+  } else {
+    lines.push('| Time | Decision | Tool | Action | Target | Rule |');
+    lines.push('| :--- | :--- | :--- | :--- | :--- | :--- |');
+    for (const ev of events) {
+      const safeTarget = ev.target.replace(/\|/g, '\\|').slice(0, 120);
+      lines.push(
+        `| ${new Date(ev.created_at).toISOString()} | \`${ev.decision}\` | \`${ev.tool_name}\` | \`${ev.action_type}\` | \`${safeTarget}\` | \`${ev.matched_rule_id ?? '-'}\` |`,
+      );
+    }
+  }
+
+  lines.push('');
+  return lines.join('\n');
+}
+
+function buildRuleFromEvent(body: Record<string, unknown>): RuleConfig {
+  const actionType = typeof body.actionType === 'string' ? body.actionType : 'shell';
+  const target = typeof body.target === 'string' ? body.target.trim() : '';
+  if (!target) {
+    throw new Error('Field "target" is required to create a rule.');
+  }
+
+  const slug = target
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32);
+  const id =
+    typeof body.ruleId === 'string' && body.ruleId.trim().length > 0
+      ? body.ruleId.trim()
+      : `custom-block-${slug || Date.now()}`;
+
+  const message =
+    typeof body.message === 'string' && body.message.trim().length > 0
+      ? body.message.trim()
+      : `Blocked by custom HookGuard rule (${id}).`;
+
+  if (actionType === 'file_read' || actionType === 'file_write') {
+    const normalized = target.replace(/\\/g, '/');
+    return {
+      id,
+      description: `Block ${actionType} on ${normalized}`,
+      enabled: true,
+      target: actionType,
+      match: { glob: normalized, case_sensitive: false },
+      action: 'block',
+      message,
+    };
+  }
+
+  return {
+    id,
+    description: `Block shell command prefix "${target.slice(0, 60)}"`,
+    enabled: true,
+    target: 'command',
+    match: { prefix: target, case_sensitive: false },
+    action: 'block',
+    message,
+  };
 }
 
 async function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
@@ -81,10 +185,85 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
       if (req.method === 'OPTIONS') {
         res.writeHead(204, {
           'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Methods': 'GET, PUT, OPTIONS',
+          'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
           'Access-Control-Allow-Headers': 'Content-Type',
         });
         res.end();
+        return;
+      }
+
+      if (pathname === '/api/stream' && req.method === 'GET') {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+          'Access-Control-Allow-Origin': '*',
+        });
+
+        const buildSnapshot = () => {
+          const streamDb = openDatabase(options.dbPath);
+          try {
+            const streamRepo = new HookGuardRepository(streamDb);
+            const { config, configPath } = loadConfig(options.cwd, options.configPath);
+            const overview = streamRepo.getOverviewStats();
+            const sessions = streamRepo.listSessions(50);
+            const projects = streamRepo.listProjectRollups(20);
+            const alerts = streamRepo.listAlerts({ limit: 100 });
+            const blockedEvents = streamRepo.listToolEvents({ decision: 'block', limit: 30 });
+            const signature = `${overview.totalCalls}:${overview.blockedCalls}:${overview.warnedCalls}:${overview.loopAlerts}:${alerts[0]?.id ?? 0}:${sessions[0]?.updated_at ?? 0}`;
+            return {
+              signature,
+              payload: {
+                overview: {
+                  overview,
+                  mode: config.mode,
+                  configPath: configPath ? displayPath(configPath) : null,
+                  dbPath: displayPath(resolveDatabasePath(options.dbPath)),
+                  budgetLimitUsd: config.budget.session_limit_usd,
+                },
+                sessions,
+                projects,
+                alerts,
+                blockedEvents,
+              },
+            };
+          } finally {
+            streamDb.close();
+          }
+        };
+
+        let lastSignature = '';
+        try {
+          const initial = buildSnapshot();
+          lastSignature = initial.signature;
+          res.write(`event: snapshot\ndata: ${JSON.stringify(initial.payload)}\n\n`);
+        } catch {
+          res.write(`event: error\ndata: ${JSON.stringify({ error: 'Failed to load snapshot' })}\n\n`);
+        }
+
+        const pollTimer = setInterval(() => {
+          if (res.writableEnded) return;
+          try {
+            const next = buildSnapshot();
+            if (next.signature !== lastSignature) {
+              lastSignature = next.signature;
+              res.write(`event: update\ndata: ${JSON.stringify(next.payload)}\n\n`);
+            }
+          } catch {
+            // Keep stream alive across transient SQLite busy states
+          }
+        }, 1500);
+
+        const pingTimer = setInterval(() => {
+          if (!res.writableEnded) {
+            res.write(': ping\n\n');
+          }
+        }, 15000);
+
+        req.on('close', () => {
+          clearInterval(pollTimer);
+          clearInterval(pingTimer);
+        });
         return;
       }
 
@@ -114,6 +293,84 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
           if (pathname === '/api/projects' && req.method === 'GET') {
             const limit = Number(url.searchParams.get('limit') ?? '20');
             sendJson(res, 200, { projects: repo.listProjectRollups(limit) });
+            return;
+          }
+
+          const exportMatch = /^\/api\/sessions\/([^/]+)\/export$/.exec(pathname);
+          if (exportMatch && req.method === 'GET') {
+            const sessionId = decodeURIComponent(exportMatch[1]);
+            const session = repo.getSession(sessionId);
+            if (!session) {
+              sendJson(res, 404, { error: `Session "${sessionId}" not found.` });
+              return;
+            }
+            const events = repo.listToolEvents({ sessionId, limit: 500 });
+            const alerts = repo.listAlerts({ sessionId, limit: 200 });
+            const format = url.searchParams.get('format') ?? 'md';
+            const safeFilename = sessionId.replace(/[^a-zA-Z0-9._-]/g, '_');
+
+            if (format === 'json') {
+              const payload = JSON.stringify(
+                { exportedAt: new Date().toISOString(), session, alerts, events },
+                null,
+                2,
+              );
+              res.writeHead(200, {
+                'Content-Type': 'application/json; charset=utf-8',
+                'Content-Disposition': `attachment; filename="hookguard-session-${safeFilename}.json"`,
+                'Access-Control-Allow-Origin': '*',
+                'Cache-Control': 'no-store',
+              });
+              res.end(payload);
+              return;
+            }
+
+            const md = formatSessionAuditMarkdown(session, events, alerts);
+            res.writeHead(200, {
+              'Content-Type': 'text/markdown; charset=utf-8',
+              'Content-Disposition': `attachment; filename="hookguard-session-${safeFilename}.md"`,
+              'Access-Control-Allow-Origin': '*',
+              'Cache-Control': 'no-store',
+            });
+            res.end(md);
+            return;
+          }
+
+          if (pathname === '/api/rules/from-event' && req.method === 'POST') {
+            const body = await readJsonBody(req);
+            let newRule: RuleConfig;
+            try {
+              newRule = buildRuleFromEvent(body);
+            } catch (err) {
+              sendJson(res, 400, { error: err instanceof Error ? err.message : 'Invalid rule payload' });
+              return;
+            }
+
+            const { configPath } = loadConfig(options.cwd, options.configPath);
+            const targetPath = configPath ?? path.join(options.cwd, 'hookguard.yaml');
+            const existingRaw = fs.existsSync(targetPath)
+              ? fs.readFileSync(targetPath, 'utf8')
+              : DEFAULT_CONFIG_YAML;
+
+            const rawObj = (YAML.parse(existingRaw) as Record<string, unknown>) ?? { version: 1 };
+            const existingRules = Array.isArray(rawObj.rules) ? [...rawObj.rules] : [];
+            const filtered = existingRules.filter(
+              (r) => !(typeof r === 'object' && r !== null && (r as { id?: string }).id === newRule.id),
+            );
+            filtered.push(newRule);
+            rawObj.rules = filtered;
+
+            const validated = HookGuardConfigSchema.parse(rawObj);
+            const nextYaml = YAML.stringify(rawObj);
+            fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+            fs.writeFileSync(targetPath, nextYaml, 'utf8');
+
+            sendJson(res, 200, {
+              ok: true,
+              rule: newRule,
+              configPath: displayPath(targetPath),
+              parsed: validated,
+            });
             return;
           }
 

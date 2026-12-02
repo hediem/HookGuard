@@ -81,6 +81,8 @@ export const App: React.FC = () => {
   const [sessionEvents, setSessionEvents] = useState<ToolEventRecord[]>([]);
   const [alertFilter, setAlertFilter] = useState<string>('all');
   const [autoRefresh, setAutoRefresh] = useState(true);
+  const [sseConnected, setSseConnected] = useState(false);
+  const [ruleToast, setRuleToast] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const loadAll = useCallback(async () => {
@@ -108,10 +110,67 @@ export const App: React.FC = () => {
   }, [loadAll]);
 
   useEffect(() => {
-    if (!autoRefresh) return;
+    if (!autoRefresh) {
+      setSseConnected(false);
+      return;
+    }
+
+    if (typeof EventSource !== 'undefined') {
+      const es = new EventSource('/api/stream');
+      const applyStreamPayload = (raw: string) => {
+        try {
+          const data = JSON.parse(raw) as {
+            overview: OverviewResponse;
+            sessions: SessionRecord[];
+            projects: ProjectRollup[];
+            alerts: AlertRecord[];
+            blockedEvents: ToolEventRecord[];
+          };
+          setOverview(data.overview);
+          setSessions(data.sessions);
+          setProjects(data.projects);
+          setAlerts(data.alerts);
+          setBlockedEvents(data.blockedEvents);
+          setSseConnected(true);
+        } catch {
+          // Ignore malformed SSE frames
+        }
+      };
+
+      es.addEventListener('snapshot', (e) => applyStreamPayload((e as MessageEvent).data));
+      es.addEventListener('update', (e) => applyStreamPayload((e as MessageEvent).data));
+      es.onerror = () => {
+        setSseConnected(false);
+      };
+
+      return () => {
+        es.close();
+        setSseConnected(false);
+      };
+    }
+
     const id = setInterval(loadAll, 5000);
     return () => clearInterval(id);
   }, [autoRefresh, loadAll]);
+
+  const handleCreateRuleFromEvent = useCallback(
+    async (ev: ToolEventRecord) => {
+      try {
+        const res = await api.createRuleFromEvent({
+          actionType: ev.action_type,
+          target: ev.target,
+        });
+        setRuleToast(`Added block rule "${res.rule.id}" to ${res.configPath}`);
+        setTimeout(() => setRuleToast(null), 4000);
+      } catch (err) {
+        setRuleToast(
+          `Failed to create rule: ${err instanceof Error ? err.message : 'Unknown error'}`,
+        );
+        setTimeout(() => setRuleToast(null), 4000);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!selectedSessionId) {
@@ -215,7 +274,11 @@ export const App: React.FC = () => {
                 onChange={(e) => setAutoRefresh(e.target.checked)}
                 className="rounded border-border bg-surface text-indigo-500 focus:ring-0"
               />
-              Live (5s)
+              {autoRefresh && sseConnected ? (
+                <span className="text-emerald-400">Live (SSE)</span>
+              ) : (
+                <span>Live (5s)</span>
+              )}
             </label>
             <button
               onClick={loadAll}
@@ -435,17 +498,38 @@ export const App: React.FC = () => {
 
               {selectedSessionId && (
                 <div className="rounded-xl border border-border bg-surface p-5">
-                  <div className="mb-3 flex items-center justify-between">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold text-zinc-100">
                       Tool Timeline: <span className="font-mono text-indigo-300">{selectedSessionId}</span>
                     </h3>
-                    <button
-                      onClick={() => setSelectedSessionId(null)}
-                      className="text-xs text-zinc-400 hover:text-zinc-200"
-                    >
-                      Close
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <a
+                        href={api.getSessionExportUrl(selectedSessionId, 'md')}
+                        download
+                        className="rounded-md border border-border bg-elevated px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:text-zinc-100"
+                      >
+                        Export MD
+                      </a>
+                      <a
+                        href={api.getSessionExportUrl(selectedSessionId, 'json')}
+                        download
+                        className="rounded-md border border-border bg-elevated px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:text-zinc-100"
+                      >
+                        Export JSON
+                      </a>
+                      <button
+                        onClick={() => setSelectedSessionId(null)}
+                        className="text-xs text-zinc-400 hover:text-zinc-200 ml-2"
+                      >
+                        Close
+                      </button>
+                    </div>
                   </div>
+                  {ruleToast && (
+                    <div className="mb-3 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-3 py-2 text-xs text-indigo-200">
+                      {ruleToast}
+                    </div>
+                  )}
                   <div className="space-y-2 max-h-96 overflow-y-auto">
                     {sessionEvents.map((ev) => (
                       <div
@@ -465,9 +549,18 @@ export const App: React.FC = () => {
                           <div className="mt-1 font-mono text-zinc-200 truncate">{ev.target}</div>
                           {ev.reason && <div className="mt-1 text-zinc-400">{ev.reason}</div>}
                         </div>
-                        <div className="text-right font-mono text-[11px] text-zinc-500 shrink-0">
+                        <div className="flex flex-col items-end gap-1.5 font-mono text-[11px] text-zinc-500 shrink-0">
                           <div>{ev.latency_ms}ms</div>
                           <div>{timeAgo(ev.created_at)}</div>
+                          {ev.decision !== 'block' && ev.target && (
+                            <button
+                              onClick={() => handleCreateRuleFromEvent(ev)}
+                              className="rounded border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[10px] text-rose-300 hover:bg-rose-500/20"
+                              title="Add a block rule for this target to hookguard.yaml"
+                            >
+                              + Block Rule
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}
