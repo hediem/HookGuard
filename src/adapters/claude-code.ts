@@ -70,7 +70,7 @@ export const claudeCodeAdapter: HookAdapter = {
         : 'unknown';
 
     const toolInput = isRecord(payload.tool_input) ? payload.tool_input : {};
-    const { actionType, target } = classifyToolAction(toolName, toolInput);
+    const { actionType, target, contentPreview } = classifyToolAction(toolName, toolInput);
 
     const cwd =
       typeof payload.cwd === 'string' && payload.cwd.length > 0
@@ -94,6 +94,7 @@ export const claudeCodeAdapter: HookAdapter = {
       toolName,
       actionType,
       target,
+      contentPreview,
       cwd,
       modelName,
       rawInputChars,

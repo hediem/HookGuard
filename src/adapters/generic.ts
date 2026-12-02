@@ -48,7 +48,7 @@ export const genericAdapter: HookAdapter = {
         ? payload.input
         : payload;
 
-    const { actionType, target } = classifyToolAction(toolName, args);
+    const { actionType, target, contentPreview } = classifyToolAction(toolName, args);
 
     const cwd =
       typeof payload.cwd === 'string' && payload.cwd.length > 0
@@ -66,6 +66,7 @@ export const genericAdapter: HookAdapter = {
       toolName,
       actionType,
       target,
+      contentPreview,
       cwd,
       modelName: typeof payload.model === 'string' ? payload.model : undefined,
       rawInputChars: JSON.stringify(args).length,

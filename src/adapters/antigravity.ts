@@ -39,7 +39,7 @@ export const antigravityAdapter: HookAdapter = {
         : 'unknown';
     const args = isRecord(toolCall.args) ? toolCall.args : {};
 
-    const { actionType, target } = classifyToolAction(toolName, args);
+    const { actionType, target, contentPreview } = classifyToolAction(toolName, args);
 
     const workspacePaths = Array.isArray(payload.workspacePaths) ? payload.workspacePaths : [];
     const cwd =
@@ -65,6 +65,7 @@ export const antigravityAdapter: HookAdapter = {
       toolName,
       actionType,
       target,
+      contentPreview,
       cwd,
       modelName,
       rawInputChars,
