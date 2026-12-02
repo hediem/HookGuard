@@ -143,6 +143,7 @@ Make sure `hookguard` is available on your `PATH` (via `npm link` / global insta
 | `hookguard log` | `PostToolUse` hook handler — correlates execution result/errors and updates session cost in SQLite |
 | `hookguard status` | Print a terminal summary of recent sessions, blocked calls, loops, spend, and latency (`--json` supported) |
 | `hookguard doctor` | Verify Node.js runtime, PATH, agent hook registrations, `hookguard.yaml` validity, SQLite health, and run a synthetic self-test (`--json` supported) |
+| `hookguard test` | Dry-run rules against `--cmd`, `--file` (with `--action read\|write` and canonical `realpath`), or `--replay` recorded SQLite events against current rules |
 | `hookguard ui` | Launch the local web dashboard at `http://127.0.0.1:4317` |
 
 ### Testing Hooks Manually

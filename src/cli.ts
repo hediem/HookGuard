@@ -5,6 +5,7 @@ import { runDoctorCommand } from './commands/doctor.js';
 import { runInitCommand, type InitTarget } from './commands/init.js';
 import { runLogCommand } from './commands/log.js';
 import { runStatusCommand } from './commands/status.js';
+import { runTestCommand } from './commands/test.js';
 import { runUiCommand } from './commands/ui.js';
 
 const HELP_TEXT = `HookGuard - Lightweight local guardrail, loop detector & budget controller for AI coding agents
@@ -18,15 +19,21 @@ Commands:
   log       Record a PostToolUse hook payload from stdin to SQLite
   status    Display recent sessions, budget usage, blocked commands, and alerts
   doctor    Verify runtime, PATH, hook files, config validity, SQLite health, and run a self-test
+  test      Dry-run rules against a command/file (--cmd / --file) or replay stored history (--replay)
   ui        Launch the local web dashboard (default: http://127.0.0.1:4317)
 
 Options:
   --adapter <name>   Force adapter: claude-code | antigravity | cursor | codex | generic
   --agent <name>     Target for init: all | claude-code | antigravity | cursor | codex (default: all)
   --config <path>    Path to hookguard.yaml
+  --cmd <command>    Shell command to test with "hookguard test"
+  --file <path>      File path to test with "hookguard test"
+  --action <type>    File action for "hookguard test --file": read | write (default: read)
+  --replay           Replay recorded SQLite events against current hookguard.yaml
+  --session <id>     Filter session ID for "hookguard test --replay"
   --port <number>    Port for "hookguard ui"
   --host <address>   Host for "hookguard ui"
-  --json             JSON output for "hookguard status"
+  --json             JSON output for "hookguard status", "doctor", and "test"
   --global           Install hooks & config globally for "hookguard init"
   --force            Overwrite existing hookguard.yaml on "hookguard init"
   -h, --help         Show this help message
@@ -68,6 +75,11 @@ async function main(): Promise<void> {
       adapter: { type: 'string' },
       agent: { type: 'string' },
       config: { type: 'string' },
+      cmd: { type: 'string' },
+      file: { type: 'string' },
+      action: { type: 'string' },
+      replay: { type: 'boolean', default: false },
+      session: { type: 'string' },
       port: { type: 'string' },
       host: { type: 'string' },
       limit: { type: 'string' },
@@ -116,6 +128,18 @@ async function main(): Promise<void> {
       break;
     case 'doctor':
       await runDoctorCommand({
+        json: Boolean(values.json),
+        configPath,
+      });
+      break;
+    case 'test':
+      await runTestCommand({
+        cmd: typeof values.cmd === 'string' ? values.cmd : undefined,
+        file: typeof values.file === 'string' ? values.file : undefined,
+        action: values.action === 'write' ? 'write' : 'read',
+        replay: Boolean(values.replay),
+        sessionId: typeof values.session === 'string' ? values.session : undefined,
+        limit: typeof values.limit === 'string' ? Number(values.limit) : undefined,
         json: Boolean(values.json),
         configPath,
       });
