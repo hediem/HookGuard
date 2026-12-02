@@ -151,4 +151,12 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ rawYaml }),
     }),
+  createRuleFromEvent: (payload: { actionType: string; target: string; message?: string }) =>
+    fetchJson<{ ok: boolean; rule: { id: string }; configPath: string }>('/api/rules/from-event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  getSessionExportUrl: (sessionId: string, format: 'md' | 'json') =>
+    `/api/sessions/${encodeURIComponent(sessionId)}/export?format=${format}`,
 };
