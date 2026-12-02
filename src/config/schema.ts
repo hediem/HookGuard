@@ -110,6 +110,39 @@ export const BloatDetectionSchema = z.object({
   action: z.enum(['block', 'warn']).default('warn'),
 });
 
+export const SecretDlpSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    action: z.enum(['block', 'warn']).default('block'),
+    scan_file_writes: z.boolean().default(true),
+    scan_shell_commands: z.boolean().default(true),
+    entropy_detection: z.boolean().default(false),
+    entropy_threshold: z.number().min(3.0).max(6.0).default(4.5),
+    allowlist_patterns: z.array(z.string().min(1)).default([]),
+    ignore_paths: z
+      .array(z.string().min(1))
+      .default([
+        '**/*.test.*',
+        '**/*.spec.*',
+        '**/.env.example',
+        '**/.env.sample',
+        '**/.env.template',
+      ]),
+  })
+  .superRefine((cfg, ctx) => {
+    for (let i = 0; i < cfg.allowlist_patterns.length; i++) {
+      try {
+        new RegExp(cfg.allowlist_patterns[i], 'i');
+      } catch (err) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['allowlist_patterns', i],
+          message: `Invalid regex pattern: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+  });
+
 export const UiConfigSchema = z.object({
   host: z.string().default('127.0.0.1'),
   port: z.number().int().min(1024).max(65535).default(4317),
@@ -124,6 +157,7 @@ export const HookGuardConfigSchema = z.object({
   budget: BudgetSchema.default({}),
   concurrency_guard: ConcurrencyGuardSchema.default({}),
   bloat_detection: BloatDetectionSchema.default({}),
+  secret_dlp: SecretDlpSchema.default({}),
   ui: UiConfigSchema.default({}),
 });
 
@@ -134,5 +168,6 @@ export type LoopDetectionConfig = z.infer<typeof LoopDetectionSchema>;
 export type BudgetConfig = z.infer<typeof BudgetSchema>;
 export type ConcurrencyGuardConfig = z.infer<typeof ConcurrencyGuardSchema>;
 export type BloatDetectionConfig = z.infer<typeof BloatDetectionSchema>;
+export type SecretDlpConfig = z.infer<typeof SecretDlpSchema>;
 export type UiConfig = z.infer<typeof UiConfigSchema>;
 export type HookGuardConfig = z.infer<typeof HookGuardConfigSchema>;

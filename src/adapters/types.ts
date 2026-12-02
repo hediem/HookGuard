@@ -14,6 +14,7 @@ export interface NormalizedHookEvent {
   toolName: string;
   actionType: ActionType;
   target: string;
+  contentPreview?: string;
   cwd: string;
   modelName?: string;
   rawInputChars: number;
@@ -26,6 +27,7 @@ export interface NormalizedHookEvent {
 export type AlertType =
   | 'security_block'
   | 'security_warn'
+  | 'secret_dlp'
   | 'loop_detected'
   | 'file_thrash'
   | 'budget_warn'
@@ -65,9 +67,63 @@ export interface HookAdapter {
   formatPostToolResponse(): Record<string, unknown>;
 }
 
+const MAX_CONTENT_PREVIEW_CHARS = 262_144;
+
+export function extractWriteContent(args: Record<string, unknown>): string | undefined {
+  const direct = pickString(args, [
+    'content',
+    'Content',
+    'CodeContent',
+    'Replacement',
+    'ReplacementContent',
+    'new_string',
+    'new_str',
+    'text',
+    'patch',
+    'diff',
+    'new_source',
+  ]);
+  if (direct) {
+    return direct.length > MAX_CONTENT_PREVIEW_CHARS
+      ? direct.slice(0, MAX_CONTENT_PREVIEW_CHARS)
+      : direct;
+  }
+
+  // Handle MultiEdit / ReplacementChunks arrays
+  const chunks = Array.isArray(args.edits)
+    ? args.edits
+    : Array.isArray(args.ReplacementChunks)
+      ? args.ReplacementChunks
+      : undefined;
+  if (chunks) {
+    const parts: string[] = [];
+    for (const chunk of chunks) {
+      if (typeof chunk === 'object' && chunk !== null && !Array.isArray(chunk)) {
+        const str = pickString(chunk as Record<string, unknown>, [
+          'new_string',
+          'ReplacementContent',
+          'Replacement',
+          'content',
+          'text',
+        ]);
+        if (str) parts.push(str);
+      }
+    }
+    if (parts.length > 0) {
+      const joined = parts.join('\n');
+      return joined.length > MAX_CONTENT_PREVIEW_CHARS
+        ? joined.slice(0, MAX_CONTENT_PREVIEW_CHARS)
+        : joined;
+    }
+  }
+
+  return undefined;
+}
+
 export function classifyToolAction(toolName: string, args: Record<string, unknown>): {
   actionType: ActionType;
   target: string;
+  contentPreview?: string;
 } {
   const lower = toolName.toLowerCase();
 
@@ -112,7 +168,11 @@ export function classifyToolAction(toolName: string, args: Record<string, unknow
         'notebook_path',
         'filePath',
       ]) ?? '';
-    return { actionType: 'file_write', target: filePath.trim() };
+    return {
+      actionType: 'file_write',
+      target: filePath.trim(),
+      contentPreview: extractWriteContent(args),
+    };
   }
 
   // File read / search tools

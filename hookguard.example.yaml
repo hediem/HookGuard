@@ -107,6 +107,22 @@ bloat_detection:
   doc_window_seconds: 300
   action: warn
 
+# Fast (<5ms) Secret / PII DLP scanner on file_write content and shell arguments
+secret_dlp:
+  enabled: true
+  action: block
+  scan_file_writes: true
+  scan_shell_commands: true
+  entropy_detection: false
+  entropy_threshold: 4.5
+  allowlist_patterns: []
+  ignore_paths:
+    - "**/*.test.*"
+    - "**/*.spec.*"
+    - "**/.env.example"
+    - "**/.env.sample"
+    - "**/.env.template"
+
 ui:
   host: "127.0.0.1"
   port: 4317

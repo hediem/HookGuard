@@ -484,6 +484,7 @@ export const App: React.FC = () => {
                   'all',
                   'security_block',
                   'security_warn',
+                  'secret_dlp',
                   'loop_detected',
                   'file_thrash',
                   'budget_warn',

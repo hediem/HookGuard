@@ -6,6 +6,7 @@ import { estimateEventCost, evaluateBudget, evaluateTurnBudget } from './budget.
 import { type ActiveInFlightCommand, evaluateConcurrencyGuard } from './concurrency.js';
 import { evaluateLoopDetection, type HistoricalToolEvent } from './loop-detector.js';
 import { evaluateSecurityRules } from './rules.js';
+import { evaluateSecretDlp } from './secret-dlp.js';
 
 export interface EvaluationContext {
   recentEvents: HistoricalToolEvent[];
@@ -67,7 +68,14 @@ export function evaluateHookEvent(
     }
   }
 
-  // 2. Loop & thrashing detection
+  // 2. Secret / PII DLP scanner on file_write content and shell arguments
+  const dlpResult = evaluateSecretDlp(event, config.secret_dlp);
+  if (dlpResult.triggered && dlpResult.decision && dlpResult.reason) {
+    if (dlpResult.alert) alerts.push(dlpResult.alert);
+    applyCandidate(dlpResult.decision, dlpResult.reason, dlpResult.alert?.ruleId);
+  }
+
+  // 3. Loop & thrashing detection
   const loopResult = evaluateLoopDetection(event, context.recentEvents, config.loop_detection);
   if (loopResult.triggered && loopResult.decision && loopResult.reason) {
     if (loopResult.alert) alerts.push(loopResult.alert);
