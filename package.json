@@ -17,7 +17,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/hediem/HookGuard.git"
+    "url": "git+https://github.com/hediem/HookGuard.git"
   },
   "homepage": "https://github.com/hediem/HookGuard#readme",
   "bugs": {
@@ -32,7 +32,7 @@
     "node": ">=22.5.0"
   },
   "bin": {
-    "hookguard": "./dist/cli.js"
+    "hookguard": "dist/cli.js"
   },
   "files": [
     "dist",
