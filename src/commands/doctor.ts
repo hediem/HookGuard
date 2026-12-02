@@ -150,6 +150,26 @@ export function runDoctorDiagnostics(options: DoctorCommandOptions = {}): Doctor
       projectFile: path.join(cwd, '.codex', 'hooks.json'),
       globalFile: path.join(codexHome, 'hooks.json'),
     },
+    {
+      name: 'gemini-cli',
+      projectFile: path.join(cwd, '.gemini', 'settings.json'),
+      globalFile: path.join(home, '.gemini', 'settings.json'),
+    },
+    {
+      name: 'opencode',
+      projectFile: path.join(cwd, '.opencode', 'hooks.json'),
+      globalFile: path.join(home, '.config', 'opencode', 'hooks.json'),
+    },
+    {
+      name: 'windsurf',
+      projectFile: path.join(cwd, '.windsurf', 'hooks.json'),
+      globalFile: path.join(home, '.codeium', 'windsurf', 'hooks.json'),
+    },
+    {
+      name: 'cline',
+      projectFile: path.join(cwd, '.clinerules', 'hooks', 'hooks.json'),
+      globalFile: path.join(home, '.cline', 'hooks.json'),
+    },
   ];
 
   const registeredAgents: string[] = [];

@@ -1,0 +1,104 @@
+import {
+  classifyToolAction,
+  type EvaluationResult,
+  type HookAdapter,
+  type HookPhase,
+  type NormalizedHookEvent,
+} from './types.js';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export const geminiCliAdapter: HookAdapter = {
+  name: 'gemini-cli',
+
+  matches(payload: Record<string, unknown>): boolean {
+    const eventName = typeof payload.hook_event_name === 'string' ? payload.hook_event_name : '';
+    return (
+      eventName === 'BeforeTool' ||
+      eventName === 'AfterTool' ||
+      payload.agent === 'gemini-cli' ||
+      typeof payload.gemini_session_id === 'string'
+    );
+  },
+
+  parse(payload: Record<string, unknown>, phaseOverride?: HookPhase): NormalizedHookEvent {
+    const eventName = typeof payload.hook_event_name === 'string' ? payload.hook_event_name : '';
+    const phase: HookPhase =
+      phaseOverride ?? (eventName === 'AfterTool' || eventName === 'PostToolUse' ? 'post' : 'pre');
+
+    const sessionId =
+      (typeof payload.gemini_session_id === 'string' && payload.gemini_session_id) ||
+      (typeof payload.session_id === 'string' && payload.session_id) ||
+      'gemini-cli-default-session';
+
+    const toolCallId =
+      typeof payload.tool_use_id === 'string'
+        ? payload.tool_use_id
+        : typeof payload.call_id === 'string'
+          ? payload.call_id
+          : undefined;
+
+    const toolName =
+      typeof payload.tool_name === 'string' && payload.tool_name.length > 0
+        ? payload.tool_name
+        : 'run_shell_command';
+
+    const toolInput = isRecord(payload.tool_input) ? payload.tool_input : {};
+    const { actionType, target, contentPreview } = classifyToolAction(toolName, toolInput);
+
+    const cwd =
+      typeof payload.cwd === 'string' && payload.cwd.length > 0 ? payload.cwd : process.cwd();
+
+    const transcriptPath =
+      typeof payload.transcript_path === 'string' && payload.transcript_path.length > 0
+        ? payload.transcript_path
+        : undefined;
+
+    const response = isRecord(payload.tool_response) ? payload.tool_response : {};
+    const errorStr =
+      (typeof response.error === 'string' && response.error.trim()) ||
+      (typeof response.stderr === 'string' && response.stderr.trim()) ||
+      '';
+    const isError = response.isError === true || response.is_error === true || errorStr.length > 0;
+
+    return {
+      agent: 'gemini-cli',
+      phase,
+      sessionId,
+      toolCallId,
+      toolName,
+      actionType,
+      target,
+      contentPreview,
+      transcriptPath,
+      cwd,
+      modelName: typeof payload.model === 'string' ? payload.model : undefined,
+      rawInputChars: JSON.stringify(toolInput).length,
+      rawOutputChars:
+        payload.tool_response !== undefined ? JSON.stringify(payload.tool_response).length : 0,
+      isError,
+      errorSummary: isError ? (errorStr || 'tool execution failed').slice(0, 300) : undefined,
+      timestamp: Date.now(),
+    };
+  },
+
+  formatPreToolResponse(result: EvaluationResult): Record<string, unknown> {
+    const decision =
+      result.decision === 'block'
+        ? 'deny'
+        : result.decision === 'warn'
+          ? 'ask'
+          : 'allow';
+    const response: Record<string, unknown> = { decision };
+    if (result.reason) {
+      response.reason = `[HookGuard] ${result.reason}`;
+    }
+    return response;
+  },
+
+  formatPostToolResponse(): Record<string, unknown> {
+    return {};
+  },
+};

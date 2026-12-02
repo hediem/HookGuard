@@ -30,6 +30,10 @@ Developers running autonomous coding agents hit three recurring problems:
 | **Antigravity** | `.agents/hooks.json` | `~/.gemini/config/hooks.json` | Yes |
 | **Cursor** | `.cursor/hooks.json` | `~/.cursor/hooks.json` | Yes |
 | **Codex CLI** | `.codex/hooks.json` | `~/.codex/hooks.json` | Yes |
+| **Gemini CLI** | `.gemini/settings.json` | `~/.gemini/settings.json` | Yes |
+| **OpenCode** | `.opencode/hooks.json` | `~/.config/opencode/hooks.json` | Yes |
+| **Windsurf** | `.windsurf/hooks.json` | `~/.codeium/windsurf/hooks.json` | Yes |
+| **Cline / Roo Code** | `.clinerules/hooks/hooks.json` | `~/.cline/hooks.json` | Yes |
 
 ---
 

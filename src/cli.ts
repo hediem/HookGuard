@@ -23,8 +23,8 @@ Commands:
   ui        Launch the local web dashboard (default: http://127.0.0.1:4317)
 
 Options:
-  --adapter <name>   Force adapter: claude-code | antigravity | cursor | codex | generic
-  --agent <name>     Target for init: all | claude-code | antigravity | cursor | codex (default: all)
+  --adapter <name>   Force adapter: claude-code | antigravity | cursor | codex | gemini-cli | opencode | windsurf | cline | generic
+  --agent <name>     Target for init: all | claude-code | antigravity | cursor | codex | gemini-cli | opencode | windsurf | cline (default: all)
   --config <path>    Path to hookguard.yaml
   --cmd <command>    Shell command to test with "hookguard test"
   --file <path>      File path to test with "hookguard test"
@@ -46,6 +46,10 @@ function parseAgentAdapter(value?: string): AgentType | undefined {
     value === 'antigravity' ||
     value === 'cursor' ||
     value === 'codex' ||
+    value === 'gemini-cli' ||
+    value === 'opencode' ||
+    value === 'windsurf' ||
+    value === 'cline' ||
     value === 'generic'
   ) {
     return value;
@@ -59,6 +63,10 @@ function parseInitTarget(value?: string): InitTarget {
     value === 'antigravity' ||
     value === 'cursor' ||
     value === 'codex' ||
+    value === 'gemini-cli' ||
+    value === 'opencode' ||
+    value === 'windsurf' ||
+    value === 'cline' ||
     value === 'all'
   ) {
     return value;
