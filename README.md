@@ -9,6 +9,8 @@
 
 HookGuard runs locally as a synchronous lifecycle hook (**<50ms overhead**) in front of **8 AI coding agents** — **Claude Code**, **Antigravity**, **Cursor**, **OpenAI Codex CLI**, **Gemini CLI**, **OpenCode**, **Windsurf**, and **Cline / Roo Code**. It stops destructive commands, blocks secret leaks via Secret/PII DLP and canonical `realpath` symlink checks, catches unproductive retry loops before they burn your token budget, and gives you a live SSE local dashboard over SQLite.
 
+![HookGuard Terminal Demo](./docs/screenshots/demo.gif)
+
 ![HookGuard Overview Dashboard](./docs/screenshots/overview.png)
 
 ---
