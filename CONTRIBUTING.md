@@ -39,3 +39,15 @@ pnpm test
 - All code, comments, CLI messages, and docs are in English.
 - `pnpm typecheck`, `pnpm build`, and `pnpm test` pass with zero errors.
 - Keep the `hookguard check` hot path under 50ms (avoid heavy top-level imports or spawning subprocesses).
+
+## Release & npm Publishing Checklist
+
+Whenever cutting a new patch, minor, or major release (`vX.Y.Z`):
+
+1. **Sync README assets for npmjs.com:** Use absolute GitHub Raw URLs (`https://raw.githubusercontent.com/hediem/HookGuard/main/docs/screenshots/...`) for screenshots and GIFs so they render on both GitHub and npmjs.com without bloating the tarball.
+2. **Bump version consistently:** Update `version` in `package.json`, the `--version` output in `src/cli.ts`, and the passing test badge in `README.md`.
+3. **Run full verification gate:** `pnpm run typecheck && pnpm --dir web exec tsc --noEmit && pnpm run build && pnpm test`.
+4. **Publish to both GitHub and npm in lockstep:**
+   - Commit (`chore: release vX.Y.Z`), tag (`git tag -a vX.Y.Z -m "HookGuard vX.Y.Z"`), and push (`git push origin main --follow-tags`).
+   - Create the GitHub Release (`gh release create vX.Y.Z ...`).
+   - Publish `hookguard-cli@X.Y.Z` to npm (`npm publish --access public`, or automatically via GitHub Actions OIDC Trusted Publishing once enabled in Phase 3) so npmjs.com always reflects the latest README, CLI binary, and fixes.
