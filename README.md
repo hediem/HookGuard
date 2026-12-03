@@ -2,11 +2,13 @@
 
 **Lightweight local guardrail, loop detector, and token budget controller for AI coding agents.**
 
+[![npm version](https://img.shields.io/npm/v/hookguard-cli.svg)](https://www.npmjs.com/package/hookguard-cli)
+[![npm downloads](https://img.shields.io/npm/dm/hookguard-cli.svg)](https://www.npmjs.com/package/hookguard-cli)
 [![License: MIT](https://img.shields.io/badge/License-MIT-indigo.svg)](./LICENSE)
 [![Node >= 22.5](https://img.shields.io/badge/Node-%3E%3D22.5-emerald.svg)](https://nodejs.org/)
 [![Tests](https://img.shields.io/badge/Tests-78%20passing-brightgreen.svg)](#development--contributing)
 
-HookGuard runs locally as a synchronous lifecycle hook (**<50ms overhead**) in front of AI coding agents — **Claude Code**, **Antigravity**, **Cursor**, and **OpenAI Codex CLI**. It stops destructive commands, catches unproductive retry loops before they burn your token budget, and gives you a live local dashboard over SQLite.
+HookGuard runs locally as a synchronous lifecycle hook (**<50ms overhead**) in front of **8 AI coding agents** — **Claude Code**, **Antigravity**, **Cursor**, **OpenAI Codex CLI**, **Gemini CLI**, **OpenCode**, **Windsurf**, and **Cline / Roo Code**. It stops destructive commands, blocks secret leaks via Secret/PII DLP and canonical `realpath` symlink checks, catches unproductive retry loops before they burn your token budget, and gives you a live SSE local dashboard over SQLite.
 
 ![HookGuard Overview Dashboard](./docs/screenshots/overview.png)
 
@@ -39,7 +41,7 @@ Developers running autonomous coding agents hit three recurring problems:
 
 ## Key Features
 
-- **Ultra-Low Overhead (<50ms):** Bundled ESM CLI (~47 KB), zero-dependency hot path, native `node:sqlite` in WAL mode with concurrent write protection, and a lazy-loaded dashboard server (~12–20ms typical check latency).
+- **Ultra-Low Overhead (<50ms):** Bundled ESM CLI (~104 KB), zero-dependency hot path, native `node:sqlite` in WAL mode with concurrent write protection, and a lazy-loaded dashboard server (~12–20ms typical check latency).
 - **Declarative Security Rules (`hookguard.yaml`):** Block or warn on dangerous shell commands (Unix & Windows) and sensitive file reads/writes using `regex`, `prefix`, and `glob` matchers. Includes canonical `realpath` symlink resolution, obfuscated/glob `.env` read protection, git history secret-leak blocking (`git show`/`log`/`diff`/`cat-file`), tamper protection for HookGuard config/hook files, and opt-in `autonomous`, `database-safe`, and `cloud-safe` presets. Allows safe `.env.example` / `.env.sample` / `.env.template` files out of the box and supports `enforce` and `audit` (shadow) modes.
 - **Loop & File Thrashing Detector:** Automatically blocks repeated consecutive or ping-pong shell commands when no files changed in between (even if the agent host doesn't report non-zero exit codes in `PostToolUse.error`), plus rapid repeated edits to the same file.
 - **Secret / PII DLP Scanner (`secret_dlp`):** Fast (<5ms), zero-dependency scanner on `file_write` content and `shell` arguments catching hardcoded OpenAI/Anthropic `sk-` keys, GitHub `ghp_`/`github_pat_` tokens, AWS `AKIA` keys, Google `AIza` keys, Slack `xox` tokens, PEM private keys, JWT/Bearer tokens, and optional high-entropy secrets — with redacted alerts and configurable allowlists/ignore paths.
@@ -63,11 +65,12 @@ Developers running autonomous coding agents hit three recurring problems:
 
 | Capability | HookGuard | Single-purpose hook scripts |
 | :--- | :---: | :---: |
-| Multi-agent (`Claude Code`, `Antigravity`, `Cursor`, `Codex CLI`) | Yes (one `hookguard init`) | Usually Claude Code only |
-| Security guardrails (Unix + Windows + `.env`/keys) | Yes | Partial |
-| Loop & file-thrashing detector | Yes | Separate tool |
-| Per-session token/cost budget cap (80% warn / 100% block) | Yes | Separate tool |
-| Local SQLite telemetry + Dark-mode Web UI (`hookguard ui`) | Yes | CLI-only |
+| Multi-agent (8 agents: `Claude Code`, `Antigravity`, `Cursor`, `Codex CLI`, `Gemini CLI`, `OpenCode`, `Windsurf`, `Cline / Roo Code`) | Yes (`npx hookguard-cli init`) | Usually Claude Code only |
+| Security guardrails (Unix + Windows + `realpath` symlink + Secret/PII DLP + `database-safe` / `cloud-safe` presets) | Yes | Partial |
+| Loop, file-thrashing & anti-bloat detector | Yes | Separate tool |
+| Per-session token/cost & turn budget cap (exact JSONL ingestion + 80% warn / 100% cap) | Yes | Separate tool |
+| Local SQLite telemetry + Dark-mode SSE Web UI (`hookguard ui`) + Audit Export | Yes | CLI-only |
+| Rule dry-run & history replay (`hookguard test --replay`) + `hookguard doctor` | Yes | None |
 | Zero native C++ build dependencies (`node:sqlite`) | Yes | Varies |
 
 ---
