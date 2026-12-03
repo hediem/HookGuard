@@ -3,6 +3,7 @@
 **Lightweight local guardrail, loop detector, and token budget controller for AI coding agents.**
 
 [![npm version](https://img.shields.io/npm/v/hookguard-cli.svg)](https://www.npmjs.com/package/hookguard-cli)
+[![npm downloads](https://img.shields.io/npm/dw/hookguard-cli.svg)](https://www.npmjs.com/package/hookguard-cli)
 [![License: MIT](https://img.shields.io/badge/License-MIT-indigo.svg)](./LICENSE)
 [![Node >= 22.5](https://img.shields.io/badge/Node-%3E%3D22.5-emerald.svg)](https://nodejs.org/)
 [![Tests](https://img.shields.io/badge/Tests-78%20passing-brightgreen.svg)](#development--contributing)
