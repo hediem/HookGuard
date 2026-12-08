@@ -34,6 +34,7 @@ export const RuleSchema = z.object({
   id: z.string().min(1),
   description: z.string().optional(),
   enabled: z.boolean().default(true),
+  locked: z.boolean().optional(),
   target: RuleTargetSchema.default('any'),
   match: RuleMatchSchema,
   action: RuleActionSchema.default('block'),

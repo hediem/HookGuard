@@ -34,7 +34,9 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
 
   let config = getDefaultConfig();
   try {
-    config = loadConfig(event.cwd, options.configPath).config;
+    config = loadConfig(event.cwd, options.configPath, {
+      preserveLockedOnConflict: true,
+    }).config;
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Invalid config';
     process.stderr.write(`[HookGuard] Config error, falling back to defaults: ${message}\n`);

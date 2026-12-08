@@ -24,9 +24,11 @@ presets:
   # - cloud-safe
 
 # Custom security rules (evaluated in order; first matching block/warn/allow wins)
+# Set optional "locked: true" in a shared base policy to prevent child configs from overriding a rule
 rules:
   - id: block-rm-rf
     description: "Prevent recursive forced deletion"
+    # locked: true
     target: command
     match:
       regex: "(^|[;&|]\\s*)rm\\s+-[a-zA-Z]*r[a-zA-Z]*f|rm\\s+-[a-zA-Z]*f[a-zA-Z]*r"

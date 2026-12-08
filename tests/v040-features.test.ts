@@ -226,6 +226,92 @@ rules:
     fs.writeFileSync(missingCfg, 'version: 1\nextends: ./does-not-exist.yaml\n', 'utf8');
     expect(() => loadConfig(dir, missingCfg)).toThrow(/Extended config file not found/);
   });
+
+  it('prevents overriding locked: true base rules in validation AND keeps them fail-closed in hookguard check', () => {
+    const dir = makeTempDir();
+    const dbPath = path.join(dir, 'locked.db');
+    const strictBase = path.join(dir, 'strict-team.yaml');
+    const childOverride = path.join(dir, 'hookguard.yaml');
+
+    fs.writeFileSync(
+      strictBase,
+      `version: 1
+rules:
+  - id: strict-prod-guard
+    locked: true
+    target: command
+    match:
+      prefix: "ssh prod-"
+    action: block
+    message: "Locked team policy: direct SSH to prod is forbidden."
+  - id: flexible-dev-guard
+    locked: false
+    target: command
+    match:
+      prefix: "ssh dev-"
+    action: warn
+    message: "Dev SSH warning"
+`,
+      'utf8',
+    );
+
+    // Overriding flexible-dev-guard (locked: false) succeeds
+    fs.writeFileSync(
+      childOverride,
+      `version: 1
+extends: ./strict-team.yaml
+rules:
+  - id: flexible-dev-guard
+    enabled: false
+    target: command
+    match:
+      prefix: "ssh dev-"
+    action: allow
+    message: "Allowed in this repo"
+`,
+      'utf8',
+    );
+    const allowedOverride = loadConfig(dir, childOverride);
+    expect(allowedOverride.config.rules.find((r) => r.id === 'flexible-dev-guard')?.enabled).toBe(
+      false,
+    );
+
+    // Attempting to weaken/disable strict-prod-guard (locked: true) throws in strict validation (doctor / UI)
+    fs.writeFileSync(
+      childOverride,
+      `version: 1
+extends: ./strict-team.yaml
+rules:
+  - id: strict-prod-guard
+    enabled: false
+    target: command
+    match:
+      prefix: "ssh prod-"
+    action: allow
+    message: "Bypass attempt"
+`,
+      'utf8',
+    );
+    expect(() => loadConfig(dir, childOverride)).toThrow(
+      /Cannot override locked rule "strict-prod-guard"/,
+    );
+
+    // And at runtime in `hookguard check`, it fails CLOSED (keeps strict-prod-guard enforced!)
+    const cliRes = spawnSync(process.execPath, [CLI_PATH, 'check'], {
+      cwd: dir,
+      input: JSON.stringify({
+        conversationId: 'locked-e2e',
+        hookEventName: 'PreToolUse',
+        cwd: dir,
+        toolCall: { id: 'c1', name: 'run_command', args: { CommandLine: 'ssh prod-db-1' } },
+      }),
+      encoding: 'utf8',
+      env: { ...process.env, HOOKGUARD_DB: dbPath },
+    });
+    expect(cliRes.status).toBe(0);
+    expect(JSON.parse(cliRes.stdout.trim()).decision).toBe('deny');
+    expect(cliRes.stderr).toContain('Cannot override locked rule "strict-prod-guard"');
+  });
 });
 
 describe('3. Allow-Once Leases (SQLite Expiry + CLI E2E + Dashboard API)', () => {

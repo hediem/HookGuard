@@ -48,12 +48,42 @@ function canonicalizeVisitedKey(filePath: string): string {
   }
 }
 
-function mergeRulesById(baseRules: unknown[], childRules: unknown[]): unknown[] {
+export interface LoadConfigOptions {
+  /**
+   * When true (used in the PreToolUse hot path), attempting to override a `locked: true`
+   * base rule logs a warning and keeps the locked base rule enforced instead of throwing
+   * and falling back to generic defaults.
+   */
+  preserveLockedOnConflict?: boolean;
+}
+
+function mergeRulesById(
+  baseRules: unknown[],
+  childRules: unknown[],
+  options?: LoadConfigOptions,
+): unknown[] {
   const byId = new Map<string, unknown>();
   const unnamed: unknown[] = [];
 
-  for (const item of [...baseRules, ...childRules]) {
+  for (const item of baseRules) {
     if (isPlainObject(item) && typeof item.id === 'string' && item.id.length > 0) {
+      byId.set(item.id, item);
+    } else {
+      unnamed.push(item);
+    }
+  }
+
+  for (const item of childRules) {
+    if (isPlainObject(item) && typeof item.id === 'string' && item.id.length > 0) {
+      const existing = byId.get(item.id);
+      if (isPlainObject(existing) && existing.locked === true) {
+        const msg = `Cannot override locked rule "${item.id}" inherited from extended base policy.`;
+        if (options?.preserveLockedOnConflict) {
+          process.stderr.write(`[HookGuard] Warning: ${msg} Keeping locked base rule enforced.\n`);
+          continue;
+        }
+        throw new Error(msg);
+      }
       byId.set(item.id, item);
     } else {
       unnamed.push(item);
@@ -66,6 +96,7 @@ function mergeRulesById(baseRules: unknown[], childRules: unknown[]): unknown[] 
 function mergeRawConfigObjects(
   base: Record<string, unknown>,
   child: Record<string, unknown>,
+  options?: LoadConfigOptions,
 ): Record<string, unknown> {
   const merged: Record<string, unknown> = { ...base };
 
@@ -78,9 +109,9 @@ function mergeRawConfigObjects(
     if (key === 'presets' && Array.isArray(baseVal) && Array.isArray(childVal)) {
       merged[key] = Array.from(new Set([...baseVal, ...childVal]));
     } else if (key === 'rules' && Array.isArray(baseVal) && Array.isArray(childVal)) {
-      merged[key] = mergeRulesById(baseVal, childVal);
+      merged[key] = mergeRulesById(baseVal, childVal, options);
     } else if (isPlainObject(baseVal) && isPlainObject(childVal)) {
-      merged[key] = mergeRawConfigObjects(baseVal, childVal);
+      merged[key] = mergeRawConfigObjects(baseVal, childVal, options);
     } else {
       merged[key] = childVal;
     }
@@ -93,6 +124,7 @@ function loadRawConfigWithExtends(
   rawObj: Record<string, unknown>,
   baseDir: string,
   visited: Set<string>,
+  options?: LoadConfigOptions,
 ): Record<string, unknown> {
   const rawExtends = rawObj.extends;
   if (!rawExtends) {
@@ -130,12 +162,12 @@ function loadRawConfigWithExtends(
     }
 
     const resolvedParent = parentRaw
-      ? loadRawConfigWithExtends(parentRaw, path.dirname(targetFile), nextVisited)
+      ? loadRawConfigWithExtends(parentRaw, path.dirname(targetFile), nextVisited, options)
       : {};
-    accumulated = mergeRawConfigObjects(accumulated, resolvedParent);
+    accumulated = mergeRawConfigObjects(accumulated, resolvedParent, options);
   }
 
-  return mergeRawConfigObjects(accumulated, rawObj);
+  return mergeRawConfigObjects(accumulated, rawObj, options);
 }
 
 export function findConfigFile(startDir: string): string | null {
@@ -170,6 +202,7 @@ export function parseConfigYaml(
   rawYaml: string,
   baseDir: string = process.cwd(),
   sourceFilePath?: string,
+  options?: LoadConfigOptions,
 ): HookGuardConfig {
   const parsed = YAML.parse(rawYaml);
   if (parsed === null || parsed === undefined) {
@@ -184,11 +217,15 @@ export function parseConfigYaml(
     visited.add(canonicalizeVisitedKey(sourceFilePath));
   }
 
-  const merged = loadRawConfigWithExtends(parsed, baseDir, visited);
+  const merged = loadRawConfigWithExtends(parsed, baseDir, visited, options);
   return HookGuardConfigSchema.parse(merged);
 }
 
-export function loadConfig(cwd: string = process.cwd(), explicitPath?: string): LoadedConfig {
+export function loadConfig(
+  cwd: string = process.cwd(),
+  explicitPath?: string,
+  options?: LoadConfigOptions,
+): LoadedConfig {
   const resolvedPath = explicitPath ? path.resolve(explicitPath) : findConfigFile(cwd);
 
   if (!resolvedPath || !fs.existsSync(resolvedPath)) {
@@ -199,7 +236,7 @@ export function loadConfig(cwd: string = process.cwd(), explicitPath?: string): 
   }
 
   const raw = fs.readFileSync(resolvedPath, 'utf8');
-  const config = parseConfigYaml(raw, path.dirname(resolvedPath), resolvedPath);
+  const config = parseConfigYaml(raw, path.dirname(resolvedPath), resolvedPath, options);
 
   return {
     config,
