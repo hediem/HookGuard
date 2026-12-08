@@ -89,4 +89,26 @@ function ensureMigrations(db: DatabaseSync): void {
       'CREATE INDEX IF NOT EXISTS idx_tool_events_inflight ON tool_events(phase, action_type, completed_at, created_at DESC);',
     );
   }
+
+  const hasAllowOnce = db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'allow_once_grants'")
+    .get();
+  if (!hasAllowOnce) {
+    execWithRetry(
+      db,
+      `
+      CREATE TABLE IF NOT EXISTS allow_once_grants (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        action_type TEXT NOT NULL,
+        target TEXT NOT NULL,
+        normalized_hash TEXT NOT NULL,
+        rule_id TEXT,
+        expires_at INTEGER NOT NULL,
+        consumed_at INTEGER,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_allow_once_lookup ON allow_once_grants(normalized_hash, consumed_at, expires_at);
+      `,
+    );
+  }
 }

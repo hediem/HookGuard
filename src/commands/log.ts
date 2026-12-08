@@ -4,6 +4,7 @@ import { getDefaultConfig } from '../config/defaults.js';
 import { loadConfig } from '../config/loader.js';
 import { estimateEventCost } from '../engine/budget.js';
 import { computeTargetHash } from '../engine/loop-detector.js';
+import { evaluateTokenMisuse } from '../engine/token-misuse.js';
 import {
   computeExactUsageDelta,
   parseSessionUsageFromJsonl,
@@ -44,7 +45,15 @@ export async function runLogCommand(options: LogCommandOptions = {}): Promise<vo
   try {
     const repo = new HookGuardRepository(db);
     const normalizedHash = computeTargetHash(event.actionType, event.target);
-    let costEstimate = estimateEventCost(event, config.budget);
+    const rawStepEstimate = estimateEventCost(event, config.budget);
+    const postSpikeCheck = evaluateTokenMisuse(
+      event,
+      rawStepEstimate,
+      [],
+      0,
+      config.token_misuse,
+    );
+    let costEstimate = rawStepEstimate;
     let exactUsage: { watermarkJson: string; replaceSessionTotals?: boolean } | undefined;
 
     if (config.budget.exact_usage_ingestion && event.transcriptPath) {
@@ -74,6 +83,7 @@ export async function runLogCommand(options: LogCommandOptions = {}): Promise<vo
       costEstimate,
       config.budget.session_limit_usd,
       exactUsage,
+      postSpikeCheck.alerts,
     );
 
     const response = adapter.formatPostToolResponse();

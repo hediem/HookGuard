@@ -149,8 +149,26 @@ export const UiConfigSchema = z.object({
   port: z.number().int().min(1024).max(65535).default(4317),
 });
 
+export const TokenMisuseSchema = z.object({
+  enabled: z.boolean().default(true),
+  max_step_tokens: z.number().int().min(500).default(30000),
+  spike_action: z.enum(['block', 'warn']).default('warn'),
+  zero_progress_call_threshold: z.number().int().min(3).default(15),
+  zero_progress_token_threshold: z.number().int().min(1000).default(80000),
+  misuse_action: z.enum(['block', 'warn']).default('block'),
+});
+
+export const NotificationsSchema = z.object({
+  enabled: z.boolean().default(false),
+  webhook_url: z.string().url().optional(),
+  on_decisions: z.array(z.enum(['block', 'warn'])).default(['block']),
+  timeout_ms: z.number().int().min(500).max(10000).default(3000),
+  telegram_chat_id: z.string().optional(),
+});
+
 export const HookGuardConfigSchema = z.object({
   version: z.literal(1).default(1),
+  extends: z.union([z.string().min(1), z.array(z.string().min(1))]).optional(),
   mode: z.enum(['enforce', 'audit']).default('enforce'),
   presets: z
     .array(z.enum(['recommended', 'autonomous', 'database-safe', 'cloud-safe']))
@@ -161,6 +179,8 @@ export const HookGuardConfigSchema = z.object({
   concurrency_guard: ConcurrencyGuardSchema.default({}),
   bloat_detection: BloatDetectionSchema.default({}),
   secret_dlp: SecretDlpSchema.default({}),
+  token_misuse: TokenMisuseSchema.default({}),
+  notifications: NotificationsSchema.default({}),
   ui: UiConfigSchema.default({}),
 });
 
@@ -172,5 +192,7 @@ export type BudgetConfig = z.infer<typeof BudgetSchema>;
 export type ConcurrencyGuardConfig = z.infer<typeof ConcurrencyGuardSchema>;
 export type BloatDetectionConfig = z.infer<typeof BloatDetectionSchema>;
 export type SecretDlpConfig = z.infer<typeof SecretDlpSchema>;
+export type TokenMisuseConfig = z.infer<typeof TokenMisuseSchema>;
+export type NotificationsConfig = z.infer<typeof NotificationsSchema>;
 export type UiConfig = z.infer<typeof UiConfigSchema>;
 export type HookGuardConfig = z.infer<typeof HookGuardConfigSchema>;

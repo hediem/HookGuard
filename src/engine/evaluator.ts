@@ -7,12 +7,14 @@ import { type ActiveInFlightCommand, evaluateConcurrencyGuard } from './concurre
 import { evaluateLoopDetection, type HistoricalToolEvent } from './loop-detector.js';
 import { evaluateSecurityRules } from './rules.js';
 import { evaluateSecretDlp } from './secret-dlp.js';
+import { evaluateTokenMisuse } from './token-misuse.js';
 
 export interface EvaluationContext {
   recentEvents: HistoricalToolEvent[];
   sessionSpentUsd: number;
   sessionAlreadyWarned: boolean;
   sessionCallCount?: number;
+  sessionTotalTokens?: number;
   sessionTurnAlreadyWarned?: boolean;
   activeInFlightCommands?: ActiveInFlightCommand[];
 }
@@ -89,7 +91,28 @@ export function evaluateHookEvent(
     applyCandidate(bloatResult.decision, bloatResult.reason, bloatResult.alert?.ruleId);
   }
 
-  // 4. Heavy-command concurrency guard (cross-lane)
+  // 5. Token spike & progress-aware behavioral misuse detection
+  const misuseResult = evaluateTokenMisuse(
+    event,
+    estimate,
+    context.recentEvents,
+    context.sessionTotalTokens ?? 0,
+    config.token_misuse,
+  );
+  if (misuseResult.triggered) {
+    for (const alert of misuseResult.alerts) {
+      alerts.push(alert);
+    }
+    if (misuseResult.decision && misuseResult.reason) {
+      applyCandidate(
+        misuseResult.decision,
+        misuseResult.reason,
+        misuseResult.alerts[misuseResult.alerts.length - 1]?.ruleId,
+      );
+    }
+  }
+
+  // 6. Heavy-command concurrency guard (cross-lane)
   const concurrencyResult = evaluateConcurrencyGuard(
     event,
     context.activeInFlightCommands ?? [],

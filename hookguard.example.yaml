@@ -1,5 +1,10 @@
 version: 1
 
+# Optional: inherit shared team/org base policies (supports relative, absolute, or ~/ paths)
+# extends:
+#   - ~/.hookguard/org-base.yaml
+#   - ./team-policy.yaml
+
 # enforce: actively block/warn matching tool calls
 # audit: log all findings without blocking agent execution
 mode: enforce
@@ -128,6 +133,24 @@ secret_dlp:
     - "**/.env.example"
     - "**/.env.sample"
     - "**/.env.template"
+
+# Synchronous (<0.1ms) single-step token spike & progress-aware behavioral misuse detector
+# Prevents zero-progress token waste without penalizing productive coding sessions
+token_misuse:
+  enabled: true
+  max_step_tokens: 30000
+  spike_action: warn
+  zero_progress_call_threshold: 15
+  zero_progress_token_threshold: 80000
+  misuse_action: block
+
+# Optional fire-and-forget background webhook alerts (Slack, Discord, Telegram, or generic JSON)
+notifications:
+  enabled: false
+  # webhook_url: "https://hooks.slack.com/services/T000/B000/XXXX"
+  on_decisions:
+    - block
+  timeout_ms: 3000
 
 ui:
   host: "127.0.0.1"

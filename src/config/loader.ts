@@ -16,6 +16,128 @@ export function getGlobalConfigDir(): string {
   return process.env.HOOKGUARD_HOME || path.join(os.homedir(), '.hookguard');
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function expandHomePath(filePath: string): string {
+  if (filePath === '~') return os.homedir();
+  if (filePath.startsWith('~/') || filePath.startsWith('~\\')) {
+    return path.join(os.homedir(), filePath.slice(2));
+  }
+  return filePath;
+}
+
+function resolveExtendsPath(refPath: string, baseDir: string): string {
+  const expanded = expandHomePath(refPath.trim());
+  const candidate = path.isAbsolute(expanded) ? expanded : path.resolve(baseDir, expanded);
+  if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
+    for (const filename of CONFIG_FILENAMES) {
+      const nested = path.join(candidate, filename);
+      if (fs.existsSync(nested)) return nested;
+    }
+  }
+  return candidate;
+}
+
+function canonicalizeVisitedKey(filePath: string): string {
+  try {
+    return fs.realpathSync(filePath).replace(/\\/g, '/').toLowerCase();
+  } catch {
+    return path.resolve(filePath).replace(/\\/g, '/').toLowerCase();
+  }
+}
+
+function mergeRulesById(baseRules: unknown[], childRules: unknown[]): unknown[] {
+  const byId = new Map<string, unknown>();
+  const unnamed: unknown[] = [];
+
+  for (const item of [...baseRules, ...childRules]) {
+    if (isPlainObject(item) && typeof item.id === 'string' && item.id.length > 0) {
+      byId.set(item.id, item);
+    } else {
+      unnamed.push(item);
+    }
+  }
+
+  return [...byId.values(), ...unnamed];
+}
+
+function mergeRawConfigObjects(
+  base: Record<string, unknown>,
+  child: Record<string, unknown>,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...base };
+
+  for (const [key, childVal] of Object.entries(child)) {
+    if (key === 'extends' || childVal === undefined) {
+      continue;
+    }
+
+    const baseVal = merged[key];
+    if (key === 'presets' && Array.isArray(baseVal) && Array.isArray(childVal)) {
+      merged[key] = Array.from(new Set([...baseVal, ...childVal]));
+    } else if (key === 'rules' && Array.isArray(baseVal) && Array.isArray(childVal)) {
+      merged[key] = mergeRulesById(baseVal, childVal);
+    } else if (isPlainObject(baseVal) && isPlainObject(childVal)) {
+      merged[key] = mergeRawConfigObjects(baseVal, childVal);
+    } else {
+      merged[key] = childVal;
+    }
+  }
+
+  return merged;
+}
+
+function loadRawConfigWithExtends(
+  rawObj: Record<string, unknown>,
+  baseDir: string,
+  visited: Set<string>,
+): Record<string, unknown> {
+  const rawExtends = rawObj.extends;
+  if (!rawExtends) {
+    return rawObj;
+  }
+
+  const extendRefs = Array.isArray(rawExtends)
+    ? rawExtends
+    : typeof rawExtends === 'string'
+      ? [rawExtends]
+      : [];
+
+  let accumulated: Record<string, unknown> = {};
+
+  for (const ref of extendRefs) {
+    if (typeof ref !== 'string' || ref.trim().length === 0) {
+      throw new Error('Invalid "extends" entry: expected non-empty file path string.');
+    }
+    const targetFile = resolveExtendsPath(ref, baseDir);
+    if (!fs.existsSync(targetFile)) {
+      throw new Error(`Extended config file not found: "${ref}" (resolved to ${targetFile})`);
+    }
+
+    const visitKey = canonicalizeVisitedKey(targetFile);
+    if (visited.has(visitKey)) {
+      throw new Error(`Circular config extends detected involving "${targetFile}"`);
+    }
+
+    const nextVisited = new Set(visited);
+    nextVisited.add(visitKey);
+
+    const parentRaw = YAML.parse(fs.readFileSync(targetFile, 'utf8'));
+    if (parentRaw !== null && parentRaw !== undefined && !isPlainObject(parentRaw)) {
+      throw new Error(`Expected YAML mapping object in extended config "${targetFile}"`);
+    }
+
+    const resolvedParent = parentRaw
+      ? loadRawConfigWithExtends(parentRaw, path.dirname(targetFile), nextVisited)
+      : {};
+    accumulated = mergeRawConfigObjects(accumulated, resolvedParent);
+  }
+
+  return mergeRawConfigObjects(accumulated, rawObj);
+}
+
 export function findConfigFile(startDir: string): string | null {
   let current = path.resolve(startDir);
 
@@ -44,12 +166,26 @@ export function findConfigFile(startDir: string): string | null {
   return null;
 }
 
-export function parseConfigYaml(rawYaml: string): HookGuardConfig {
+export function parseConfigYaml(
+  rawYaml: string,
+  baseDir: string = process.cwd(),
+  sourceFilePath?: string,
+): HookGuardConfig {
   const parsed = YAML.parse(rawYaml);
   if (parsed === null || parsed === undefined) {
     return getDefaultConfig();
   }
-  return HookGuardConfigSchema.parse(parsed);
+  if (!isPlainObject(parsed)) {
+    return HookGuardConfigSchema.parse(parsed);
+  }
+
+  const visited = new Set<string>();
+  if (sourceFilePath) {
+    visited.add(canonicalizeVisitedKey(sourceFilePath));
+  }
+
+  const merged = loadRawConfigWithExtends(parsed, baseDir, visited);
+  return HookGuardConfigSchema.parse(merged);
 }
 
 export function loadConfig(cwd: string = process.cwd(), explicitPath?: string): LoadedConfig {
@@ -63,7 +199,7 @@ export function loadConfig(cwd: string = process.cwd(), explicitPath?: string): 
   }
 
   const raw = fs.readFileSync(resolvedPath, 'utf8');
-  const config = parseConfigYaml(raw);
+  const config = parseConfigYaml(raw, path.dirname(resolvedPath), resolvedPath);
 
   return {
     config,

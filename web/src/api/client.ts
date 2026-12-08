@@ -157,6 +157,20 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+  createAllowOnce: (payload: {
+    actionType: string;
+    target: string;
+    ruleId?: string | null;
+    ttlSeconds?: number;
+  }) =>
+    fetchJson<{ ok: boolean; grant: { id: number; target: string; expires_at: number } }>(
+      '/api/allow-once',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    ),
   getSessionExportUrl: (sessionId: string, format: 'md' | 'json') =>
     `/api/sessions/${encodeURIComponent(sessionId)}/export?format=${format}`,
 };
