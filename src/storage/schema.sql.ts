@@ -55,6 +55,17 @@ CREATE TABLE IF NOT EXISTS alerts (
   created_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS allow_once_grants (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  action_type TEXT NOT NULL,
+  target TEXT NOT NULL,
+  normalized_hash TEXT NOT NULL,
+  rule_id TEXT,
+  expires_at INTEGER NOT NULL,
+  consumed_at INTEGER,
+  created_at INTEGER NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_tool_events_session_time ON tool_events(session_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tool_events_call_id ON tool_events(session_id, tool_call_id);
 CREATE INDEX IF NOT EXISTS idx_tool_events_hash ON tool_events(session_id, normalized_hash, created_at DESC);
@@ -62,4 +73,5 @@ CREATE INDEX IF NOT EXISTS idx_tool_events_inflight ON tool_events(phase, action
 CREATE INDEX IF NOT EXISTS idx_alerts_session_time ON alerts(session_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_allow_once_lookup ON allow_once_grants(normalized_hash, consumed_at, expires_at);
 `;

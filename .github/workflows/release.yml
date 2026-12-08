@@ -1,0 +1,46 @@
+name: Release to npm
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: 'https://registry.npmjs.org'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: |
+          pnpm install --frozen-lockfile || pnpm install
+          pnpm --dir web install --frozen-lockfile || pnpm --dir web install
+
+      - name: Verify typecheck, UI typecheck, build, and tests
+        run: |
+          pnpm run typecheck
+          pnpm --dir web exec tsc --noEmit
+          pnpm run build
+          pnpm test
+
+      - name: Publish hookguard-cli to npm
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

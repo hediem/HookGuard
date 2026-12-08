@@ -7,6 +7,7 @@ import { evaluateHookEvent } from '../engine/evaluator.js';
 import { computeTargetHash } from '../engine/loop-detector.js';
 import { openDatabase } from '../storage/db.js';
 import { HookGuardRepository } from '../storage/repository.js';
+import { dispatchWebhookNotification } from '../utils/notifier.js';
 import { readStdinJson } from '../utils/stdin.js';
 
 export interface CheckCommandOptions {
@@ -58,15 +59,37 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
         ? repo.hasAlertType(event.sessionId, 'turn_limit_warn')
         : false;
 
-    const result = evaluateHookEvent(event, config, {
+    const sessionTotalTokens = session
+      ? session.estimated_input_tokens +
+        session.estimated_cached_tokens +
+        session.estimated_output_tokens
+      : 0;
+
+    let result = evaluateHookEvent(event, config, {
       recentEvents,
       sessionSpentUsd: session?.estimated_cost_usd ?? 0,
       sessionAlreadyWarned:
         session?.status === 'budget_warned' || session?.status === 'budget_exceeded',
       sessionCallCount: session?.total_calls ?? 0,
+      sessionTotalTokens,
       sessionTurnAlreadyWarned,
       activeInFlightCommands,
     });
+
+    if (result.decision === 'block' || result.decision === 'warn') {
+      const grant = repo.consumeAllowOnceGrant(event.actionType, event.target, event.timestamp);
+      if (grant) {
+        result = {
+          ...result,
+          decision: 'allow',
+          reason: undefined,
+          matchedRuleId: 'allow-once-lease',
+          alerts: [],
+        };
+      } else {
+        dispatchWebhookNotification(event, result, config.notifications);
+      }
+    }
 
     const normalizedHash = computeTargetHash(event.actionType, event.target);
     const latencyMs = Math.max(1, Math.round(performance.now() - startedAt));

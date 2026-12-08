@@ -172,6 +172,24 @@ export const App: React.FC = () => {
     [],
   );
 
+  const handleAllowOnceFromEvent = useCallback(async (ev: ToolEventRecord) => {
+    try {
+      const res = await api.createAllowOnce({
+        actionType: ev.action_type,
+        target: ev.target,
+        ruleId: ev.matched_rule_id,
+        ttlSeconds: 300,
+      });
+      setRuleToast(`Granted 5m one-time allow lease (#${res.grant.id}) for "${res.grant.target}"`);
+      setTimeout(() => setRuleToast(null), 4000);
+    } catch (err) {
+      setRuleToast(
+        `Failed to grant allow-once: ${err instanceof Error ? err.message : 'Unknown error'}`,
+      );
+      setTimeout(() => setRuleToast(null), 4000);
+    }
+  }, []);
+
   useEffect(() => {
     if (!selectedSessionId) {
       setSessionEvents([]);
@@ -365,11 +383,22 @@ export const App: React.FC = () => {
                             </span>
                           </div>
                           <div className="mt-1 text-zinc-400">{ev.reason}</div>
-                          <div className="mt-1.5 flex items-center gap-2 text-[10px] font-mono text-zinc-500">
-                            <span>rule: {ev.matched_rule_id ?? 'guard'}</span>
-                            <span>•</span>
-                            <span>{ev.tool_name}</span>
-                          </div>
+                            <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] font-mono text-zinc-500">
+                              <div className="flex items-center gap-2">
+                                <span>rule: {ev.matched_rule_id ?? 'guard'}</span>
+                                <span>•</span>
+                                <span>{ev.tool_name}</span>
+                              </div>
+                              {ev.target && (
+                                <button
+                                  onClick={() => handleAllowOnceFromEvent(ev)}
+                                  className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-300 hover:bg-emerald-500/20"
+                                  title="Grant a 5-minute single-use lease for the next retry"
+                                >
+                                  Allow Once (5m)
+                                </button>
+                              )}
+                            </div>
                         </div>
                       ))}
                     </div>
@@ -552,6 +581,15 @@ export const App: React.FC = () => {
                         <div className="flex flex-col items-end gap-1.5 font-mono text-[11px] text-zinc-500 shrink-0">
                           <div>{ev.latency_ms}ms</div>
                           <div>{timeAgo(ev.created_at)}</div>
+                          {ev.decision === 'block' && ev.target && (
+                            <button
+                              onClick={() => handleAllowOnceFromEvent(ev)}
+                              className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-300 hover:bg-emerald-500/20"
+                              title="Grant a 5-minute single-use lease for this action"
+                            >
+                              Allow Once (5m)
+                            </button>
+                          )}
                           {ev.decision !== 'block' && ev.target && (
                             <button
                               onClick={() => handleCreateRuleFromEvent(ev)}
@@ -578,6 +616,8 @@ export const App: React.FC = () => {
                   'security_block',
                   'security_warn',
                   'secret_dlp',
+                  'token_spike',
+                  'token_misuse',
                   'loop_detected',
                   'file_thrash',
                   'budget_warn',

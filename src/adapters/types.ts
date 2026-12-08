@@ -45,7 +45,9 @@ export type AlertType =
   | 'turn_limit_warn'
   | 'turn_limit_exceeded'
   | 'concurrency_limit'
-  | 'bloat_detected';
+  | 'bloat_detected'
+  | 'token_spike'
+  | 'token_misuse';
 
 export type AlertSeverity = 'info' | 'warn' | 'critical';
 

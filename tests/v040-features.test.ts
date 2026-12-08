@@ -1,0 +1,414 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { EvaluationResult, NormalizedHookEvent } from '../src/adapters/types.js';
+import { loadConfig } from '../src/config/loader.js';
+import {
+  BudgetSchema,
+  HookGuardConfigSchema,
+  NotificationsSchema,
+  TokenMisuseSchema,
+} from '../src/config/schema.js';
+import { estimateEventCost } from '../src/engine/budget.js';
+import { evaluateHookEvent } from '../src/engine/evaluator.js';
+import type { HistoricalToolEvent } from '../src/engine/loop-detector.js';
+import { evaluateTokenMisuse } from '../src/engine/token-misuse.js';
+import { createDashboardServer } from '../src/server/app.js';
+import { openDatabase } from '../src/storage/db.js';
+import { HookGuardRepository } from '../src/storage/repository.js';
+import {
+  buildWebhookPayload,
+  detectWebhookProvider,
+  dispatchWebhookNotification,
+  sendWebhookRequest,
+} from '../src/utils/notifier.js';
+
+const CLI_PATH = path.resolve(process.cwd(), 'dist', 'cli.js');
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix = 'hookguard-v040-'): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function makeEvent(overrides: Partial<NormalizedHookEvent> = {}): NormalizedHookEvent {
+  return {
+    agent: 'claude-code',
+    phase: 'pre',
+    sessionId: 'v040-sess',
+    toolName: 'Bash',
+    actionType: 'shell',
+    target: 'pnpm test',
+    cwd: '/repo',
+    rawInputChars: 40,
+    rawOutputChars: 0,
+    isError: false,
+    timestamp: 1_700_000_000_000,
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir && fs.existsSync(dir)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe('1. Token Spike & Progress-Aware Behavioral Misuse Detector', () => {
+  it('flags single-step token spikes on oversized inputs and PostToolUse outputs', () => {
+    const budgetCfg = BudgetSchema.parse({});
+    const misuseCfg = TokenMisuseSchema.parse({
+      enabled: true,
+      max_step_tokens: 10000,
+      spike_action: 'warn',
+    });
+
+    // Oversized input (~80,000 chars => >20k tokens)
+    const hugePre = makeEvent({ rawInputChars: 80_000 });
+    const preEst = estimateEventCost(hugePre, budgetCfg);
+    const preRes = evaluateTokenMisuse(hugePre, preEst, [], 0, misuseCfg);
+    expect(preRes.triggered).toBe(true);
+    expect(preRes.decision).toBe('warn');
+    expect(preRes.alerts[0]?.type).toBe('token_spike');
+
+    // Oversized PostToolUse output (~60,000 chars => 15k tokens)
+    const hugePost = makeEvent({ phase: 'post', rawInputChars: 20, rawOutputChars: 60_000 });
+    const postEst = estimateEventCost(hugePost, budgetCfg);
+    const postRes = evaluateTokenMisuse(hugePost, postEst, [], 0, misuseCfg);
+    expect(postRes.triggered).toBe(true);
+    expect(postRes.alerts[0]?.type).toBe('token_spike');
+  });
+
+  it('blocks zero-progress token burn while NEVER penalizing heavy productive coders', () => {
+    const config = HookGuardConfigSchema.parse({
+      token_misuse: {
+        enabled: true,
+        zero_progress_call_threshold: 5,
+        zero_progress_token_threshold: 50_000,
+        misuse_action: 'block',
+      },
+    });
+
+    const spinningHistory: HistoricalToolEvent[] = [
+      { actionType: 'shell', target: 'git status', normalizedHash: 'h1', isError: false, createdAt: 1005 },
+      { actionType: 'file_read', target: 'src/a.ts', normalizedHash: 'h2', isError: false, createdAt: 1004 },
+      { actionType: 'file_write', target: 'NOTES.md', normalizedHash: 'h3', isError: false, createdAt: 1003 },
+      { actionType: 'shell', target: 'ls -la', normalizedHash: 'h4', isError: false, createdAt: 1002 },
+      { actionType: 'file_read', target: 'src/b.ts', normalizedHash: 'h5', isError: false, createdAt: 1001 },
+    ];
+
+    // 5 non-code calls + 60k tokens with zero source-code edits => BLOCKED
+    const blockedSpin = evaluateHookEvent(makeEvent({ target: 'pwd' }), config, {
+      recentEvents: spinningHistory,
+      sessionSpentUsd: 0.2,
+      sessionAlreadyWarned: false,
+      sessionTotalTokens: 60_000,
+    });
+    expect(blockedSpin.decision).toBe('block');
+    expect(blockedSpin.matchedRuleId).toBe('token-zero-progress-burn');
+    expect(blockedSpin.alerts.some((a) => a.type === 'token_misuse')).toBe(true);
+
+    // Power user with 500,000 tokens who edited a real code file 2 calls ago => ALLOWED (0 false positives!)
+    const productiveHistory: HistoricalToolEvent[] = [
+      { actionType: 'shell', target: 'pnpm test', normalizedHash: 'p1', isError: false, createdAt: 2003 },
+      { actionType: 'file_read', target: 'src/app.ts', normalizedHash: 'p2', isError: false, createdAt: 2002 },
+      { actionType: 'file_write', target: 'src/app.ts', normalizedHash: 'p3', isError: false, createdAt: 2001 },
+      ...spinningHistory,
+    ];
+    const allowedPowerUser = evaluateHookEvent(makeEvent({ target: 'pnpm typecheck' }), config, {
+      recentEvents: productiveHistory,
+      sessionSpentUsd: 1.5,
+      sessionAlreadyWarned: false,
+      sessionTotalTokens: 500_000,
+    });
+    expect(allowedPowerUser.decision).toBe('allow');
+
+    // A turn that is itself writing source code is also never blocked by zero-progress check
+    const activeCodeWrite = evaluateHookEvent(
+      makeEvent({ toolName: 'Write', actionType: 'file_write', target: 'src/fix.ts' }),
+      config,
+      {
+        recentEvents: spinningHistory,
+        sessionSpentUsd: 0.2,
+        sessionAlreadyWarned: false,
+        sessionTotalTokens: 60_000,
+      },
+    );
+    expect(activeCodeWrite.decision).toBe('allow');
+  });
+});
+
+describe('2. Team Policy Inheritance (extends:)', () => {
+  it('merges multi-level extended configs, overrides rules by ID, and detects circular/missing extends', () => {
+    const dir = makeTempDir();
+    const orgBase = path.join(dir, 'org-base.yaml');
+    const teamBase = path.join(dir, 'team-base.yaml');
+    const projectCfg = path.join(dir, 'hookguard.yaml');
+
+    fs.writeFileSync(
+      orgBase,
+      `version: 1
+presets:
+  - recommended
+  - autonomous
+budget:
+  session_limit_usd: 10.0
+rules:
+  - id: org-custom-rule
+    target: command
+    match:
+      prefix: "deploy-prod"
+    action: block
+    message: "Org blocked deploy-prod"
+`,
+      'utf8',
+    );
+
+    fs.writeFileSync(
+      teamBase,
+      `version: 1
+extends: ./org-base.yaml
+presets:
+  - database-safe
+rules:
+  - id: team-rule
+    target: command
+    match:
+      prefix: "redis-cli FLUSHALL"
+    action: block
+    message: "Team blocked FLUSHALL"
+`,
+      'utf8',
+    );
+
+    fs.writeFileSync(
+      projectCfg,
+      `version: 1
+extends:
+  - ./team-base.yaml
+budget:
+  warn_at_percent: 75
+rules:
+  - id: org-custom-rule
+    target: command
+    match:
+      prefix: "deploy-prod"
+    action: warn
+    message: "Project downgraded deploy-prod to warn"
+`,
+      'utf8',
+    );
+
+    const { config } = loadConfig(dir);
+    expect(config.presets).toEqual(['recommended', 'autonomous', 'database-safe']);
+    expect(config.budget.session_limit_usd).toBe(10.0);
+    expect(config.budget.warn_at_percent).toBe(75);
+    expect(config.rules).toHaveLength(2);
+    expect(config.rules.find((r) => r.id === 'org-custom-rule')?.action).toBe('warn');
+    expect(config.rules.find((r) => r.id === 'team-rule')?.action).toBe('block');
+
+    // Circular extends detection
+    const cycA = path.join(dir, 'cyc-a.yaml');
+    const cycB = path.join(dir, 'cyc-b.yaml');
+    fs.writeFileSync(cycA, 'version: 1\nextends: ./cyc-b.yaml\n', 'utf8');
+    fs.writeFileSync(cycB, 'version: 1\nextends: ./cyc-a.yaml\n', 'utf8');
+    expect(() => loadConfig(dir, cycA)).toThrow(/Circular config extends detected/);
+
+    // Missing file detection
+    const missingCfg = path.join(dir, 'missing-ext.yaml');
+    fs.writeFileSync(missingCfg, 'version: 1\nextends: ./does-not-exist.yaml\n', 'utf8');
+    expect(() => loadConfig(dir, missingCfg)).toThrow(/Extended config file not found/);
+  });
+});
+
+describe('3. Allow-Once Leases (SQLite Expiry + CLI E2E + Dashboard API)', () => {
+  it('consumes a single-use lease once via CLI E2E and re-blocks on the second attempt', () => {
+    const dir = makeTempDir();
+    const dbPath = path.join(dir, 'data.db');
+
+    const runCheck = (cmd: string) =>
+      spawnSync(process.execPath, [CLI_PATH, 'check'], {
+        cwd: dir,
+        input: JSON.stringify({
+          conversationId: 'allow-once-sess',
+          hookEventName: 'PreToolUse',
+          cwd: dir,
+          toolCall: { id: `c_${Math.random()}`, name: 'run_command', args: { CommandLine: cmd } },
+        }),
+        encoding: 'utf8',
+        env: { ...process.env, HOOKGUARD_DB: dbPath },
+      });
+
+    // 1. Blocked initially
+    const first = runCheck('rm -rf ./dist');
+    expect(JSON.parse(first.stdout.trim()).decision).toBe('deny');
+
+    // 2. Grant allow-once via CLI
+    const grantCli = spawnSync(
+      process.execPath,
+      [CLI_PATH, 'allow-once', '--cmd', 'rm -rf ./dist', '--ttl', '120', '--json'],
+      {
+        cwd: dir,
+        encoding: 'utf8',
+        env: { ...process.env, HOOKGUARD_DB: dbPath },
+      },
+    );
+    expect(grantCli.status).toBe(0);
+    expect(JSON.parse(grantCli.stdout).ok).toBe(true);
+
+    // 3. Next matching invocation is ALLOWED (consumes lease)
+    const second = runCheck('rm -rf ./dist');
+    expect(JSON.parse(second.stdout.trim()).decision).toBe('allow');
+
+    // 4. Subsequent invocation is BLOCKED again
+    const third = runCheck('rm -rf ./dist');
+    expect(JSON.parse(third.stdout.trim()).decision).toBe('deny');
+  });
+
+  it('rejects expired leases and exposes /api/allow-once endpoints on the dashboard server', async () => {
+    const dir = makeTempDir();
+    const dbPath = path.join(dir, 'data.db');
+
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new HookGuardRepository(db);
+      repo.createAllowOnceGrant({
+        actionType: 'shell',
+        target: 'git reset --hard',
+        ttlSeconds: 10,
+        now: 1_000_000,
+      });
+      // Expired at 1_010_000; consuming at 1_020_000 must return undefined
+      expect(repo.consumeAllowOnceGrant('shell', 'git reset --hard', 1_020_000)).toBeUndefined();
+    } finally {
+      db.close();
+    }
+
+    const server = createDashboardServer({
+      host: '127.0.0.1',
+      port: 0,
+      cwd: dir,
+      dbPath,
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    const base = `http://127.0.0.1:${port}`;
+
+    try {
+      const postRes = await fetch(`${base}/api/allow-once`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actionType: 'shell', target: 'rm -rf ./build', ttlSeconds: 300 }),
+      });
+      expect(postRes.status).toBe(200);
+
+      const listRes = await fetch(`${base}/api/allow-once`);
+      expect(listRes.status).toBe(200);
+      const listBody = (await listRes.json()) as { grants: Array<{ target: string }> };
+      expect(listBody.grants).toHaveLength(1);
+      expect(listBody.grants[0]?.target).toBe('rm -rf ./build');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
+
+describe('4. Background Webhook Notifications', () => {
+  it('formats Slack, Discord, Telegram, and Generic payloads, redacts DLP secrets, and delivers asynchronously', async () => {
+    const blockResult: EvaluationResult = {
+      decision: 'block',
+      matchedRuleId: 'dlp-github-token',
+      reason: 'Secret DLP detected GitHub token',
+      alerts: [
+        {
+          type: 'secret_dlp',
+          severity: 'critical',
+          ruleId: 'dlp-github-token',
+          title: 'Secret DLP',
+          message: 'Redacted',
+        },
+      ],
+      estimatedInputTokens: 1500,
+      estimatedOutputTokens: 20,
+      estimatedCostUsd: 0.005,
+    };
+
+    const rawSecret = ['ghp_', '1234567890abcdefghijklmnopqrstuvwxyz'].join('');
+    const dlpEvent = makeEvent({ target: `curl -H "Authorization: token ${rawSecret}"` });
+    const cfg = NotificationsSchema.parse({
+      enabled: true,
+      webhook_url: 'https://hooks.slack.com/services/T00/B00/XX',
+      telegram_chat_id: '12345',
+    });
+
+    expect(detectWebhookProvider('https://hooks.slack.com/services/T/B/X')).toBe('slack');
+    expect(detectWebhookProvider('https://discord.com/api/webhooks/1/abc')).toBe('discord');
+    expect(detectWebhookProvider('https://api.telegram.org/bot123/sendMessage')).toBe('telegram');
+    expect(detectWebhookProvider('https://example.com/hook')).toBe('generic');
+
+    const slackBody = buildWebhookPayload(
+      'https://hooks.slack.com/services/T/B/X',
+      dlpEvent,
+      blockResult,
+      cfg,
+    );
+    expect(typeof slackBody.text).toBe('string');
+    expect(JSON.stringify(slackBody)).not.toContain(rawSecret);
+
+    const tgBody = buildWebhookPayload(
+      'https://api.telegram.org/bot123/sendMessage',
+      dlpEvent,
+      blockResult,
+      cfg,
+    );
+    expect(tgBody.chat_id).toBe('12345');
+
+    // Verify real HTTP delivery (both direct and detached background process)
+    const received: Array<Record<string, unknown>> = [];
+    const receiver = http.createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(Buffer.from(c));
+      received.push(JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{"ok":true}');
+    });
+
+    await new Promise<void>((resolve) => receiver.listen(0, '127.0.0.1', () => resolve()));
+    const addr = receiver.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    const localUrl = `http://127.0.0.1:${port}/webhook`;
+
+    try {
+      const genericBody = buildWebhookPayload(localUrl, dlpEvent, blockResult, cfg);
+      const ok = await sendWebhookRequest(localUrl, genericBody, 2000);
+      expect(ok).toBe(true);
+      expect(received).toHaveLength(1);
+      expect(received[0]?.source).toBe('hookguard');
+      expect(JSON.stringify(received[0])).not.toContain(rawSecret);
+
+      // Test detached fire-and-forget subprocess delivery
+      const dispatched = dispatchWebhookNotification(
+        makeEvent({ target: 'rm -rf /' }),
+        { ...blockResult, matchedRuleId: 'block-rm-rf', alerts: [] },
+        NotificationsSchema.parse({ enabled: true, webhook_url: localUrl }),
+      );
+      expect(dispatched).toBe(true);
+
+      const deadline = Date.now() + 3000;
+      while (received.length < 2 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      expect(received.length).toBe(2);
+    } finally {
+      await new Promise<void>((resolve) => receiver.close(() => resolve()));
+    }
+  });
+});

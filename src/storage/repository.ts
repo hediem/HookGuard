@@ -1,8 +1,13 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { ActionType, EvaluationResult, NormalizedHookEvent } from '../adapters/types.js';
+import type {
+  ActionType,
+  EvaluationAlert,
+  EvaluationResult,
+  NormalizedHookEvent,
+} from '../adapters/types.js';
 import type { TokenCostEstimate } from '../engine/budget.js';
 import type { ActiveInFlightCommand } from '../engine/concurrency.js';
-import type { HistoricalToolEvent } from '../engine/loop-detector.js';
+import { computeTargetHash, type HistoricalToolEvent } from '../engine/loop-detector.js';
 import { resolveProjectId } from '../utils/project.js';
 
 export interface SessionRecord {
@@ -72,6 +77,17 @@ export interface AlertRecord {
   title: string;
   message: string;
   metadata_json: string | null;
+  created_at: number;
+}
+
+export interface AllowOnceGrantRecord {
+  id: number;
+  action_type: string;
+  target: string;
+  normalized_hash: string;
+  rule_id: string | null;
+  expires_at: number;
+  consumed_at: number | null;
   created_at: number;
 }
 
@@ -387,6 +403,7 @@ export class HookGuardRepository {
     costEstimate: TokenCostEstimate,
     budgetLimitUsd: number,
     exactUsage?: { watermarkJson: string; replaceSessionTotals?: boolean },
+    postAlerts: EvaluationAlert[] = [],
   ): void {
     const now = event.timestamp;
     const projectId = resolveProjectId(event.cwd);
@@ -549,11 +566,113 @@ export class HookGuardRepository {
         }
       }
 
+      if (postAlerts.length > 0) {
+        const alertStmt = this.db.prepare(`
+          INSERT INTO alerts (
+            session_id, tool_event_id, type, severity, rule_id, title, message, metadata_json, created_at
+          ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        for (const alert of postAlerts) {
+          alertStmt.run(
+            event.sessionId,
+            alert.type,
+            alert.severity,
+            alert.ruleId ?? null,
+            alert.title,
+            alert.message,
+            alert.metadata ? JSON.stringify(alert.metadata) : null,
+            now,
+          );
+        }
+      }
+
       this.db.exec('COMMIT');
     } catch (err) {
       this.db.exec('ROLLBACK');
       throw err;
     }
+  }
+
+  createAllowOnceGrant(options: {
+    actionType: ActionType;
+    target: string;
+    ruleId?: string;
+    ttlSeconds?: number;
+    now?: number;
+  }): AllowOnceGrantRecord {
+    const now = options.now ?? Date.now();
+    const ttlSeconds = options.ttlSeconds && options.ttlSeconds > 0 ? options.ttlSeconds : 300;
+    const expiresAt = now + ttlSeconds * 1000;
+    const normalizedHash = computeTargetHash(options.actionType, options.target);
+
+    const insert = this.db
+      .prepare(`
+        INSERT INTO allow_once_grants (
+          action_type, target, normalized_hash, rule_id, expires_at, consumed_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, NULL, ?)
+      `)
+      .run(
+        options.actionType,
+        options.target.trim(),
+        normalizedHash,
+        options.ruleId ?? null,
+        expiresAt,
+        now,
+      );
+
+    const id = Number(insert.lastInsertRowid);
+    return this.db
+      .prepare('SELECT * FROM allow_once_grants WHERE id = ?')
+      .get(id) as unknown as AllowOnceGrantRecord;
+  }
+
+  consumeAllowOnceGrant(
+    actionType: ActionType,
+    target: string,
+    now: number = Date.now(),
+  ): AllowOnceGrantRecord | undefined {
+    if (!target) return undefined;
+    const normalizedHash = computeTargetHash(actionType, target);
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = this.db
+        .prepare(`
+          SELECT * FROM allow_once_grants
+          WHERE normalized_hash = ?
+            AND consumed_at IS NULL
+            AND expires_at >= ?
+          ORDER BY id ASC
+          LIMIT 1
+        `)
+        .get(normalizedHash, now) as unknown as AllowOnceGrantRecord | undefined;
+
+      if (!row) {
+        this.db.exec('COMMIT');
+        return undefined;
+      }
+
+      this.db
+        .prepare('UPDATE allow_once_grants SET consumed_at = ? WHERE id = ?')
+        .run(now, row.id);
+
+      this.db.exec('COMMIT');
+      return { ...row, consumed_at: now };
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  listActiveAllowOnceGrants(now: number = Date.now(), limit = 50): AllowOnceGrantRecord[] {
+    return this.db
+      .prepare(`
+        SELECT * FROM allow_once_grants
+        WHERE consumed_at IS NULL AND expires_at >= ?
+        ORDER BY expires_at ASC, id DESC
+        LIMIT ?
+      `)
+      .all(now, limit) as unknown as AllowOnceGrantRecord[];
   }
 
   listProjectRollups(limit = 20): ProjectRollup[] {

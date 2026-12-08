@@ -336,6 +336,37 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
             return;
           }
 
+          if (pathname === '/api/allow-once' && req.method === 'GET') {
+            sendJson(res, 200, { grants: repo.listActiveAllowOnceGrants() });
+            return;
+          }
+
+          if (pathname === '/api/allow-once' && req.method === 'POST') {
+            const body = await readJsonBody(req);
+            const rawAction = typeof body.actionType === 'string' ? body.actionType : 'shell';
+            const actionType =
+              rawAction === 'file_read' || rawAction === 'file_write' || rawAction === 'other'
+                ? rawAction
+                : 'shell';
+            const target = typeof body.target === 'string' ? body.target.trim() : '';
+            if (!target) {
+              sendJson(res, 400, { error: 'Field "target" is required.' });
+              return;
+            }
+            const ttlSeconds =
+              typeof body.ttlSeconds === 'number' && body.ttlSeconds > 0 ? body.ttlSeconds : 300;
+            const ruleId = typeof body.ruleId === 'string' ? body.ruleId : undefined;
+
+            const grant = repo.createAllowOnceGrant({
+              actionType,
+              target,
+              ruleId,
+              ttlSeconds,
+            });
+            sendJson(res, 200, { ok: true, grant });
+            return;
+          }
+
           if (pathname === '/api/rules/from-event' && req.method === 'POST') {
             const body = await readJsonBody(req);
             let newRule: RuleConfig;
@@ -412,17 +443,18 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
               return;
             }
 
+            const { configPath } = loadConfig(options.cwd, options.configPath);
+            const targetPath = configPath ?? path.join(options.cwd, 'hookguard.yaml');
+
             let parsed;
             try {
-              parsed = parseConfigYaml(body.rawYaml);
+              parsed = parseConfigYaml(body.rawYaml, path.dirname(targetPath), targetPath);
             } catch (err) {
               const message = err instanceof Error ? err.message : 'Invalid YAML configuration';
               sendJson(res, 400, { error: message });
               return;
             }
 
-            const { configPath } = loadConfig(options.cwd, options.configPath);
-            const targetPath = configPath ?? path.join(options.cwd, 'hookguard.yaml');
             fs.mkdirSync(path.dirname(targetPath), { recursive: true });
             fs.writeFileSync(targetPath, body.rawYaml, 'utf8');
 
