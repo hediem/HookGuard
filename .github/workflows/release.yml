@@ -42,13 +42,9 @@ jobs:
           pnpm run build
           pnpm test
 
-      - name: Publish hookguard-cli to npm (OIDC Trusted Publisher or NPM_TOKEN)
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Publish hookguard-cli to npm via OIDC Trusted Publishing
         run: |
-          if [ -n "$NPM_TOKEN" ]; then
-            npm config set //registry.npmjs.org/:_authToken="$NPM_TOKEN"
-          fi
+          npm --version
           npm publish --provenance --access public
 
       - name: Ensure GitHub Release exists
