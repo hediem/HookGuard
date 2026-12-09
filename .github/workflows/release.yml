@@ -1,4 +1,4 @@
-name: Release to npm
+name: Release to GitHub & npm
 
 on:
   push:
@@ -6,7 +6,7 @@ on:
       - 'v*'
 
 permissions:
-  contents: read
+  contents: write
   id-token: write
 
 jobs:
@@ -21,12 +21,14 @@ jobs:
         with:
           version: 10
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: 22
-          registry-url: 'https://registry.npmjs.org'
+          node-version: 24
           cache: 'pnpm'
+
+      - name: Ensure npm >= 11.5.1 for OIDC Trusted Publishing
+        run: npm install -g npm@latest
 
       - name: Install dependencies
         run: |
@@ -40,7 +42,18 @@ jobs:
           pnpm run build
           pnpm test
 
-      - name: Publish hookguard-cli to npm
-        run: npm publish --provenance --access public
+      - name: Publish hookguard-cli to npm (OIDC Trusted Publisher or NPM_TOKEN)
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$NPM_TOKEN" ]; then
+            npm config set //registry.npmjs.org/:_authToken="$NPM_TOKEN"
+          fi
+          npm publish --provenance --access public
+
+      - name: Ensure GitHub Release exists
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 || \
+            gh release create "${GITHUB_REF_NAME}" --title "HookGuard ${GITHUB_REF_NAME}" --generate-notes
