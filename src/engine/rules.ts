@@ -21,50 +21,149 @@ function expandHomePath(filePath: string): string {
   return filePath;
 }
 
+export const UNRESOLVED_SYMLINK_SENTINEL = '/__hookguard_unresolved_symlink__';
+const MAX_SYMLINK_HOPS = 8;
+
+const UNRESOLVED_SYMLINK_RULE: RuleConfig = {
+  id: 'unresolved-symlink-guard',
+  description: 'Fail-closed guard when a symlink target cannot be resolved due to cycles or permissions',
+  enabled: true,
+  target: 'any',
+  match: {
+    prefix: UNRESOLVED_SYMLINK_SENTINEL,
+    case_sensitive: true,
+  },
+  action: 'block',
+  message: 'Blocked file access through an unresolvable or cyclic symlink (fail-closed protection).',
+};
+
+function stripWindowsDevicePrefix(p: string): string {
+  return p.replace(/^\\\\\?\\/, '');
+}
+
 /**
- * Resolves a file path to its canonical realpath using `fs.realpathSync`.
- * If the file does not exist yet (e.g. a new file write inside a symlinked directory),
- * walks up to the nearest existing ancestor, resolves that ancestor, and re-appends
- * the remaining path segments.
+ * Resolves a file path (including dangling multi-hop symlinks) to all discovered
+ * target paths and its final canonical realpath.
+ * If a symlink cannot be resolved due to cycles (ELOOP) or permission errors (EACCES/EPERM),
+ * emits `UNRESOLVED_SYMLINK_SENTINEL` so allow rules cannot short-circuit and evaluation fails closed.
  */
-export function resolveCanonicalPath(targetPath: string, cwd?: string): string | undefined {
-  if (!targetPath) return undefined;
+function resolveSymlinkChainAndCanonicalPaths(targetPath: string, cwd?: string): string[] {
+  if (!targetPath) return [];
 
   const expanded = expandHomePath(targetPath.trim());
-  let absolutePath: string;
+  let currentTarget: string;
   try {
-    absolutePath = path.isAbsolute(expanded)
+    currentTarget = path.isAbsolute(expanded)
       ? path.normalize(expanded)
       : path.resolve(cwd || process.cwd(), expanded);
   } catch {
-    return undefined;
+    return [];
   }
 
-  try {
-    return fs.realpathSync(absolutePath);
-  } catch {
-    // File does not exist yet (or is a broken symlink); resolve nearest existing parent
-    const missingSegments: string[] = [];
-    let current = absolutePath;
+  const discovered: string[] = [];
+  const visited = new Set<string>();
 
-    for (let depth = 0; depth < 32; depth++) {
-      const parent = path.dirname(current);
-      if (parent === current) {
-        return undefined;
+  for (let hop = 0; hop < MAX_SYMLINK_HOPS; hop++) {
+    const normalizedCurrent = normalizePathForMatch(currentTarget);
+    if (visited.has(normalizedCurrent)) {
+      discovered.push(UNRESOLVED_SYMLINK_SENTINEL);
+      return discovered;
+    }
+    visited.add(normalizedCurrent);
+
+    try {
+      const real = stripWindowsDevicePrefix(fs.realpathSync(currentTarget));
+      discovered.push(real);
+      return discovered;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === 'ELOOP') {
+        discovered.push(UNRESOLVED_SYMLINK_SENTINEL);
+        return discovered;
       }
-      missingSegments.unshift(path.basename(current));
-      current = parent;
 
-      try {
-        const resolvedParent = fs.realpathSync(current);
-        return path.join(resolvedParent, ...missingSegments);
-      } catch {
-        // Keep walking up
+      // Walk from currentTarget up to ancestors to inspect dangling/restricted symlinks
+      // or resolve the nearest existing parent directory.
+      const missingSegments: string[] = [];
+      let cursor = currentTarget;
+      let followedSymlink = false;
+
+      for (let depth = 0; depth < 32; depth++) {
+        try {
+          const stat = fs.lstatSync(cursor);
+          if (stat.isSymbolicLink()) {
+            try {
+              const rawLink = stripWindowsDevicePrefix(fs.readlinkSync(cursor));
+              const resolvedLinkBase = path.isAbsolute(rawLink)
+                ? path.normalize(rawLink)
+                : path.resolve(path.dirname(cursor), rawLink);
+              currentTarget =
+                missingSegments.length > 0
+                  ? path.join(resolvedLinkBase, ...missingSegments)
+                  : resolvedLinkBase;
+              discovered.push(currentTarget);
+              followedSymlink = true;
+              break;
+            } catch {
+              // Confirmed symlink whose target cannot be read -> fail closed
+              discovered.push(UNRESOLVED_SYMLINK_SENTINEL);
+              return discovered;
+            }
+          }
+        } catch (lstatErr) {
+          const lstatCode = (lstatErr as NodeJS.ErrnoException)?.code;
+          if (lstatCode === 'ELOOP' || lstatCode === 'EACCES' || lstatCode === 'EPERM') {
+            discovered.push(UNRESOLVED_SYMLINK_SENTINEL);
+            return discovered;
+          }
+        }
+
+        if (depth > 0) {
+          try {
+            const resolvedParent = stripWindowsDevicePrefix(fs.realpathSync(cursor));
+            discovered.push(path.join(resolvedParent, ...missingSegments));
+            return discovered;
+          } catch (parentErr) {
+            const parentCode = (parentErr as NodeJS.ErrnoException)?.code;
+            if (parentCode === 'ELOOP') {
+              discovered.push(UNRESOLVED_SYMLINK_SENTINEL);
+              return discovered;
+            }
+          }
+        }
+
+        const parent = path.dirname(cursor);
+        if (parent === cursor) {
+          return discovered;
+        }
+        missingSegments.unshift(path.basename(cursor));
+        cursor = parent;
+      }
+
+      if (!followedSymlink) {
+        if (code === 'EACCES' || code === 'EPERM') {
+          discovered.push(UNRESOLVED_SYMLINK_SENTINEL);
+        }
+        return discovered;
       }
     }
-
-    return undefined;
   }
+
+  // Exceeded MAX_SYMLINK_HOPS -> cyclic or excessively deep symlink chain; fail closed
+  discovered.push(UNRESOLVED_SYMLINK_SENTINEL);
+  return discovered;
+}
+
+/**
+ * Resolves a file path to its canonical realpath using `fs.realpathSync` (and `readlinkSync`
+ * fallback for dangling symlinks). Returns `undefined` when resolution fails or hits a cycle.
+ */
+export function resolveCanonicalPath(targetPath: string, cwd?: string): string | undefined {
+  const resolved = resolveSymlinkChainAndCanonicalPaths(targetPath, cwd);
+  if (resolved.length === 0) return undefined;
+  const last = resolved[resolved.length - 1];
+  if (last === UNRESOLVED_SYMLINK_SENTINEL) return undefined;
+  return last;
 }
 
 export function getCandidateFilePaths(targetPath: string, cwd?: string): string[] {
@@ -79,9 +178,8 @@ export function getCandidateFilePaths(targetPath: string, cwd?: string): string[
     candidates.add(normalizePathForMatch(expanded));
   }
 
-  const canonical = resolveCanonicalPath(trimmed, cwd);
-  if (canonical) {
-    candidates.add(normalizePathForMatch(canonical));
+  for (const resolved of resolveSymlinkChainAndCanonicalPaths(trimmed, cwd)) {
+    candidates.add(normalizePathForMatch(resolved));
   }
 
   return Array.from(candidates);
@@ -209,5 +307,10 @@ export function evaluateSecurityRules(
       return { matched: true, rule };
     }
   }
+
+  if (fileCandidates?.includes(UNRESOLVED_SYMLINK_SENTINEL)) {
+    return { matched: true, rule: UNRESOLVED_SYMLINK_RULE };
+  }
+
   return { matched: false };
 }

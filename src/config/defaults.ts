@@ -77,16 +77,17 @@ export const RECOMMENDED_RULES: RuleConfig[] = [
   },
   {
     id: 'block-git-history-secret-leak',
-    description: 'Prevent reading sensitive .env or key files from git history, diffs, or raw blobs',
+    description: 'Prevent reading sensitive .env/key files or hunting secrets across git history, diffs, or raw blobs',
     enabled: true,
     target: 'command',
     match: {
       regex:
-        '(^|[;&|]\\s*)git\\s+(?:cat-file\\b|(?:show|log|diff|blame|grep)\\b[^;&|]*(?:[:/\\\\\\s\'"]\\.env(?!\\.(?:example|sample|template)\\b)|(?:\\*|[\\w.-]+)\\.(?:pem|key)\\b|id_rsa))',
+        '(^|[;&|]\\s*)git\\s+(?:cat-file\\b|(?:show|log|diff|blame|grep)\\b[^;&|]*(?:[:/\\\\\\s\'"]\\.env(?!\\.(?:example|sample|template)\\b)|(?:\\*|[\\w.-]+)\\.(?:pem|key)\\b|id_rsa)|(?:log|diff|show)\\b[^;&|]*(?:-[a-zA-Z]*[SG]\\s*[\'"]?|--pickaxe-regex(?:=|\\s+)[\'"]?)(?:AKIA|ASIA|sk-|gh[pousr]_|github_pat_|xox[baprs]-|AIza|-----BEGIN|(?:OPENAI|ANTHROPIC|AWS|GITHUB|SLACK|STRIPE|SUPABASE)_[A-Z0-9_]*(?:KEY|SECRET|TOKEN)|(?:API_KEY|SECRET_KEY|PRIVATE_KEY|ACCESS_TOKEN|CLIENT_SECRET)\\s*[=:]?|(?:api[_-]?key|secret[_-]?key|access[_-]?token|private[_-]?key|password)\\s*[=:])|grep\\b[^;&|]*(?:\\b(?:AKIA|ASIA|sk-(?:proj-|ant-|live-|test-)?|gh[pousr]_|github_pat_|xox[baprs]-|AIza)|-----BEGIN(?:\\s+[A-Z0-9]+)*\\s+PRIVATE\\s+KEY))',
       case_sensitive: false,
     },
     action: 'block',
-    message: 'Blocked reading sensitive files or raw blobs via git history/diff commands.',
+    message:
+      'Blocked reading sensitive files or secret patterns via git history/diff commands. Note: if a secret was ever committed to git history, treat it as exposed and rotate the credential immediately.',
   },
   {
     id: 'protect-hookguard-files',
@@ -135,12 +136,27 @@ export const RECOMMENDED_RULES: RuleConfig[] = [
     message: 'Blocked shell command using wildcard/obfuscation to read sensitive .env or key files.',
   },
   {
+    id: 'block-env-dump-and-script-bypass',
+    description:
+      'Block /proc/*/environ reads, full shell environment dumps, and inline interpreter one-liners dumping env secrets or reading/symlinking .env',
+    enabled: true,
+    target: 'command',
+    match: {
+      regex:
+        '(?:(?:/|^)proc/(?:self|thread-self|\\d+|\\*|\\$\\$|\\$[A-Za-z_{][A-Za-z0-9_}]*)/environ\\b)|(?:(?:^|[;&|]\\s*)(?:(?:/usr/bin/)?env|printenv)(?:\\s+-0|\\s+--null)?\\s*(?:$|[;&|>]))|(?:(?:^|[;&|]\\s*)printenv\\s+[A-Za-z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|AUTH|PRIVATE|DATABASE_URL|REDIS_URL)\\b)|(?:(?:^|[;&|]\\s*)(?:export\\s+-p|declare\\s+-[a-zA-Z]*x)\\s*(?:$|[;&|>]))|(?:(?:^|[;&|]\\s*)(?:Get-ChildItem|gci|dir|ls)\\s+env:(?:\\s|$|[;&|>\\\\/]|[*]))|(?:\\b(?:node|bun|tsx|python3?|py|ruby|perl|php|deno)\\b[^;&|]*(?:\\s(?:-[ecpr]|--eval|--print)\\b|\\s+eval\\b)(?:(?!\\s*(?:&&|\\|\\||\\|))[^\\n])*(?:(?<![A-Za-z0-9_$])\\.env(?!\\.(?:example|sample|template)\\b)|\\.(?:pem|key)\\b|id_rsa|\\bdotenv\\b|load_dotenv|dotenv_values|Deno\\.env\\.toObject\\s*\\(|process\\.env(?![.\\[])|process\\.env(?:\\.|\\[[\\s\'"]*)[A-Za-z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|AUTH|PRIVATE|DATABASE_URL|REDIS_URL)|os\\.environ(?!\\s*(?:\\.get\\s*\\(|\\[))|os\\.environ(?:\\.get\\s*\\(\\s*|\\[\\s*)[\'"][A-Za-z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|AUTH|PRIVATE|DATABASE_URL|REDIS_URL)))',
+      case_sensitive: false,
+    },
+    action: 'block',
+    message:
+      'Blocked process environment dump or inline script attempting to read/symlink sensitive .env or secret variables.',
+  },
+  {
     id: 'protect-env-files',
-    description: 'Block reading or overwriting sensitive .env and private key files',
+    description: 'Block reading or overwriting sensitive .env, private key, and /proc/*/environ files',
     enabled: true,
     target: 'any',
     match: {
-      glob: ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/*id_rsa*'],
+      glob: ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/*id_rsa*', '**/proc/*/environ'],
       case_sensitive: false,
     },
     action: 'block',

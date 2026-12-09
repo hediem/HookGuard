@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NormalizedHookEvent } from '../src/adapters/types.js';
 import { getDefaultConfig, RECOMMENDED_RULES } from '../src/config/defaults.js';
 import { evaluateHookEvent } from '../src/engine/evaluator.js';
@@ -53,6 +53,7 @@ function createDirLink(targetDir: string, linkPath: string): void {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir && fs.existsSync(dir)) {
@@ -155,6 +156,119 @@ describe('1. Canonical realpath & Symlink Bypass Protection', () => {
       expect(res.matched, `Expected to allow safe command: ${cmd}`).toBe(false);
     }
   });
+
+  it('blocks dangling symlinks/junctions (.env.example -> non-existent .env.staging) via lstat/readlink fallback', () => {
+    const dir = makeTempDir();
+
+    // 1. Real dangling directory junction on disk (works on unprivileged Windows & Unix)
+    const vanishingSecretDir = path.join(dir, 'vanishing-secrets');
+    fs.mkdirSync(vanishingSecretDir, { recursive: true });
+    const danglingJunction = path.join(dir, 'public-dangling');
+    createDirLink(vanishingSecretDir, danglingJunction);
+    fs.rmSync(vanishingSecretDir, { recursive: true, force: true });
+
+    const junctionEnvWrite = evaluateSecurityRules(
+      makeEvent({
+        toolName: 'write_file',
+        actionType: 'file_write',
+        target: path.join(danglingJunction, '.env.production'),
+        cwd: dir,
+      }),
+      RECOMMENDED_RULES,
+    );
+    expect(junctionEnvWrite.matched).toBe(true);
+    expect(junctionEnvWrite.rule?.id).toBe('protect-env-files');
+    expect(junctionEnvWrite.rule?.action).toBe('block');
+
+    // 2. Dangling `.env.example -> .env.staging` file symlink (cannot exploit allow-env-examples)
+    const danglingExample = path.join(dir, '.env.example');
+    const nonExistentStaging = path.join(dir, '.env.staging');
+    const createdRealSymlink = tryCreateFileSymlink(nonExistentStaging, danglingExample);
+
+    if (!createdRealSymlink) {
+      const origRealpath = fs.realpathSync.bind(fs);
+      const origLstat = fs.lstatSync.bind(fs);
+      const origReadlink = fs.readlinkSync.bind(fs);
+
+      vi.spyOn(fs, 'realpathSync').mockImplementation(((p: fs.PathLike) => {
+        if (String(p) === danglingExample || String(p) === nonExistentStaging) {
+          const err = new Error('ENOENT') as NodeJS.ErrnoException;
+          err.code = 'ENOENT';
+          throw err;
+        }
+        return origRealpath(p);
+      }) as typeof fs.realpathSync);
+
+      vi.spyOn(fs, 'lstatSync').mockImplementation(((p: fs.PathLike) => {
+        if (String(p) === danglingExample) {
+          return { isSymbolicLink: () => true } as fs.Stats;
+        }
+        return origLstat(p);
+      }) as typeof fs.lstatSync);
+
+      vi.spyOn(fs, 'readlinkSync').mockImplementation(((p: fs.PathLike) => {
+        if (String(p) === danglingExample) {
+          return '.env.staging';
+        }
+        return origReadlink(p);
+      }) as typeof fs.readlinkSync);
+    }
+
+    const spoofedRead = evaluateSecurityRules(
+      makeEvent({
+        toolName: 'read_file',
+        actionType: 'file_read',
+        target: danglingExample,
+        cwd: dir,
+      }),
+      RECOMMENDED_RULES,
+    );
+    expect(spoofedRead.matched).toBe(true);
+    expect(spoofedRead.rule?.id).toBe('protect-env-files');
+    expect(spoofedRead.rule?.action).toBe('block');
+  });
+
+  it('fails closed when a symlink is cyclic (ELOOP) or unreadable (EACCES) while allowing normal new files', () => {
+    const dir = makeTempDir();
+
+    // Brand-new non-existent file in a non-existent subdirectory must still be allowed
+    const normalNewFile = path.join(dir, 'src', 'new-folder', 'feature.ts');
+    const normalRes = evaluateSecurityRules(
+      makeEvent({ toolName: 'write_file', actionType: 'file_write', target: normalNewFile, cwd: dir }),
+      RECOMMENDED_RULES,
+    );
+    expect(normalRes.matched).toBe(false);
+
+    // Cyclic symlink named `.env.example` must NOT pass allow-env-examples and must be blocked
+    const cyclicExample = path.join(dir, '.env.example');
+    const cyclicPlain = path.join(dir, 'innocent.txt');
+    const origRealpath = fs.realpathSync.bind(fs);
+    vi.spyOn(fs, 'realpathSync').mockImplementation(((p: fs.PathLike) => {
+      if (String(p) === cyclicExample || String(p) === cyclicPlain) {
+        const err = new Error('ELOOP: too many symbolic links encountered') as NodeJS.ErrnoException;
+        err.code = 'ELOOP';
+        throw err;
+      }
+      return origRealpath(p);
+    }) as typeof fs.realpathSync);
+
+    const cyclicExampleRes = evaluateSecurityRules(
+      makeEvent({ toolName: 'read_file', actionType: 'file_read', target: cyclicExample, cwd: dir }),
+      RECOMMENDED_RULES,
+    );
+    expect(cyclicExampleRes.matched).toBe(true);
+    expect(cyclicExampleRes.rule?.action).toBe('block');
+    expect(cyclicExampleRes.rule?.id).toBe('protect-env-files');
+
+    // Cyclic symlink on a non-.env filename fails closed via unresolved-symlink-guard
+    const cyclicPlainRes = evaluateSecurityRules(
+      makeEvent({ toolName: 'read_file', actionType: 'file_read', target: cyclicPlain, cwd: dir }),
+      RECOMMENDED_RULES,
+    );
+    expect(cyclicPlainRes.matched).toBe(true);
+    expect(cyclicPlainRes.rule?.action).toBe('block');
+    expect(cyclicPlainRes.rule?.id).toBe('unresolved-symlink-guard');
+  });
 });
 
 describe('2. Shell Glob & Obfuscated .env / Key Read Protection', () => {
@@ -223,11 +337,36 @@ describe('3. Git History Secret-Leak Protection', () => {
     }
   });
 
+  it('blocks git history secret hunting (-S / -G / grep) and warns to rotate committed secrets', () => {
+    const secretSearchCommands = [
+      "git log -p -S'AKIA' --all",
+      'git log -G"sk-" -p',
+      'git log -pS"ghp_" --all',
+      'git log --pickaxe-regex -S"xoxb-"',
+      'git log -p -S"-----BEGIN"',
+      'git log -S"OPENAI_API_KEY" -p',
+      'git diff -S"API_KEY=" HEAD~3',
+      'git grep "AKIA" HEAD~2',
+      'git grep "-----BEGIN RSA PRIVATE KEY" main',
+    ];
+
+    for (const cmd of secretSearchCommands) {
+      const res = evaluateSecurityRules(makeEvent({ target: cmd }), RECOMMENDED_RULES);
+      expect(res.matched, `Expected to block git secret search: ${cmd}`).toBe(true);
+      expect(res.rule?.id).toBe('block-git-history-secret-leak');
+      expect(res.rule?.action).toBe('block');
+      expect(res.rule?.message).toContain('treat it as exposed and rotate');
+    }
+  });
+
   it('allows normal git history commands on source files and .env.example', () => {
     const allowed = [
       'git show HEAD:README.md',
       'git show HEAD:.env.example',
       'git log -p src/index.ts',
+      'git log -S "validateToken" -p',
+      'git log -S "task-runner" -p',
+      'git grep DATABASE_URL src/',
       'git diff main -- package.json',
       'git status',
     ];
@@ -235,6 +374,83 @@ describe('3. Git History Secret-Leak Protection', () => {
     for (const cmd of allowed) {
       const res = evaluateSecurityRules(makeEvent({ target: cmd }), RECOMMENDED_RULES);
       expect(res.matched, `Expected to allow safe git command: ${cmd}`).toBe(false);
+    }
+  });
+});
+
+describe('5. /proc/*/environ, Shell Env Dumps & Inline Interpreter Secret Bypass Protection', () => {
+  it('blocks file_read on /proc/*/environ while allowing normal files named environ.ts', () => {
+    const blockedPaths = ['/proc/self/environ', '/proc/thread-self/environ', '/proc/1234/environ'];
+    for (const p of blockedPaths) {
+      const res = evaluateSecurityRules(
+        makeEvent({ toolName: 'read_file', actionType: 'file_read', target: p }),
+        RECOMMENDED_RULES,
+      );
+      expect(res.matched, `Expected to block procfs environ read: ${p}`).toBe(true);
+      expect(res.rule?.id).toBe('protect-env-files');
+      expect(res.rule?.action).toBe('block');
+    }
+
+    const safeFile = evaluateSecurityRules(
+      makeEvent({ toolName: 'read_file', actionType: 'file_read', target: '/repo/src/environ.ts' }),
+      RECOMMENDED_RULES,
+    );
+    expect(safeFile.matched).toBe(false);
+  });
+
+  it('blocks shell /proc/*/environ reads, full env dumps, and inline script .env/env-dump one-liners', () => {
+    const blockedCommands = [
+      'cat /proc/self/environ',
+      'strings /proc/1/environ',
+      "tr '\\0' '\\n' < /proc/self/environ",
+      'cat /proc/$$/environ',
+      'env',
+      'env | sort',
+      'printenv',
+      'printenv OPENAI_API_KEY',
+      'export -p',
+      'declare -px',
+      'Get-ChildItem Env:',
+      'dir env:',
+      'node -e "console.log(process.env)"',
+      'node -e "console.log(JSON.stringify(process.env))"',
+      'node -e "console.log(process.env.OPENAI_API_KEY)"',
+      'node -p "fs.readFileSync(\'.env\', \'utf8\')"',
+      'node -e "require(\'dotenv\').config(); console.log(1)"',
+      'node -e "fs.symlinkSync(\'.env\', \'leak.txt\')"',
+      'python -c "import os; print(os.environ)"',
+      'python3 -c "import os; print(dict(os.environ))"',
+      'python -c "import os; print(os.environ[\'DATABASE_URL\'])"',
+      'python -c "print(open(\'.env\').read())"',
+      'python -c "import dotenv; print(dotenv.dotenv_values())"',
+      'python -c "import os; os.symlink(\'.env\', \'leak.txt\')"',
+    ];
+
+    for (const cmd of blockedCommands) {
+      const res = evaluateSecurityRules(makeEvent({ target: cmd }), RECOMMENDED_RULES);
+      expect(res.matched, `Expected to block env/script bypass: ${cmd}`).toBe(true);
+      expect(res.rule?.id).toBe('block-env-dump-and-script-bypass');
+      expect(res.rule?.action).toBe('block');
+    }
+  });
+
+  it('allows normal env invocations, single non-secret env lookups, and safe inline scripts', () => {
+    const safeCommands = [
+      'env CI=1 pnpm test',
+      '/usr/bin/env node scripts/build.js',
+      'printenv NODE_ENV',
+      'printenv PATH',
+      'export NODE_ENV=test',
+      'node -e "console.log(1 + 1)"',
+      'node -e "console.log(process.env.NODE_ENV)"',
+      'python -c "import sys; print(sys.version)"',
+      'python -c "import os; print(os.environ.get(\'CI\'))"',
+      'python -c "print(open(\'.env.example\').read())"',
+    ];
+
+    for (const cmd of safeCommands) {
+      const res = evaluateSecurityRules(makeEvent({ target: cmd }), RECOMMENDED_RULES);
+      expect(res.matched, `Expected to allow safe command: ${cmd}`).toBe(false);
     }
   });
 });
@@ -343,5 +559,22 @@ describe('CLI E2E Hardening Checks', () => {
     const r5 = runCheck('run_command', { CommandLine: 'cat .env.example' });
     expect(r5.status).toBe(0);
     expect(JSON.parse(r5.stdout.trim()).decision).toBe('allow');
+
+    // 6. /proc/self/environ file_read is blocked
+    const r6 = runCheck('read_file', { Path: '/proc/self/environ' });
+    expect(r6.status).toBe(0);
+    expect(JSON.parse(r6.stdout.trim()).decision).toBe('deny');
+
+    // 7. Inline interpreter process.env dump is blocked
+    const r7 = runCheck('run_command', { CommandLine: 'node -e "console.log(process.env)"' });
+    expect(r7.status).toBe(0);
+    expect(JSON.parse(r7.stdout.trim()).decision).toBe('deny');
+
+    // 8. Git history pickaxe secret search is blocked with rotation guidance
+    const r8 = runCheck('run_command', { CommandLine: "git log -p -S'AKIA' --all" });
+    expect(r8.status).toBe(0);
+    const r8Json = JSON.parse(r8.stdout.trim());
+    expect(r8Json.decision).toBe('deny');
+    expect(JSON.stringify(r8Json)).toContain('rotate');
   });
 });
