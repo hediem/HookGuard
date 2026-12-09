@@ -1,5 +1,6 @@
 import {
   classifyToolAction,
+  extractPayloadSessionTitle,
   type EvaluationResult,
   type HookAdapter,
   type HookPhase,
@@ -67,6 +68,7 @@ export const opencodeAdapter: HookAdapter = {
       agent: 'opencode',
       phase,
       sessionId,
+      sessionTitle: extractPayloadSessionTitle(payload),
       toolCallId,
       toolName,
       actionType,

@@ -170,8 +170,21 @@ function loadRawConfigWithExtends(
   return mergeRawConfigObjects(accumulated, rawObj, options);
 }
 
-export function findConfigFile(startDir: string): string | null {
+function isPathInsideDir(childPath: string, parentDir: string): boolean {
+  const rel = path.relative(parentDir, childPath);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/**
+ * Searches upward from `startDir` for a workspace/project `hookguard.yaml` (or `.yml`)
+ * without falling back to the global `~/.hookguard/` directory.
+ * When `startDir` is inside `os.tmpdir()`, stops walking at `os.tmpdir()` so temporary
+ * directories never inherit stray config files from parent user profile folders.
+ */
+export function findWorkspaceConfigFile(startDir: string): string | null {
   let current = path.resolve(startDir);
+  const tmpRoot = path.resolve(os.tmpdir());
+  const stopAtTmp = isPathInsideDir(current, tmpRoot);
 
   while (true) {
     for (const filename of CONFIG_FILENAMES) {
@@ -180,11 +193,23 @@ export function findConfigFile(startDir: string): string | null {
         return candidate;
       }
     }
+    if (stopAtTmp && current.toLowerCase() === tmpRoot.toLowerCase()) {
+      break;
+    }
     const parent = path.dirname(current);
     if (parent === current) {
       break;
     }
     current = parent;
+  }
+
+  return null;
+}
+
+export function findConfigFile(startDir: string): string | null {
+  const workspaceConfig = findWorkspaceConfigFile(startDir);
+  if (workspaceConfig) {
+    return workspaceConfig;
   }
 
   const globalDir = getGlobalConfigDir();
@@ -196,6 +221,22 @@ export function findConfigFile(startDir: string): string | null {
   }
 
   return null;
+}
+
+/**
+ * Resolves the target config file path for dashboard/CLI mutations (`PUT /api/config`,
+ * `POST /api/rules/from-event`). Writes to `explicitPath` if provided, otherwise to the
+ * workspace `hookguard.yaml` (creating `<cwd>/hookguard.yaml` if none exists) so project-scoped
+ * mutations never silently overwrite the user's global `~/.hookguard/hookguard.yaml`.
+ */
+export function resolveWritableConfigPath(
+  cwd: string = process.cwd(),
+  explicitPath?: string,
+): string {
+  if (explicitPath) {
+    return path.resolve(explicitPath);
+  }
+  return findWorkspaceConfigFile(cwd) ?? path.join(path.resolve(cwd), 'hookguard.yaml');
 }
 
 export function parseConfigYaml(

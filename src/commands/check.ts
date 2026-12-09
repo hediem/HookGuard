@@ -5,6 +5,7 @@ import { getDefaultConfig } from '../config/defaults.js';
 import { loadConfig } from '../config/loader.js';
 import { evaluateHookEvent } from '../engine/evaluator.js';
 import { computeTargetHash } from '../engine/loop-detector.js';
+import { parseSessionTitleFromJsonl } from '../engine/usage-ingestor.js';
 import { openDatabase } from '../storage/db.js';
 import { HookGuardRepository } from '../storage/repository.js';
 import { dispatchWebhookNotification } from '../utils/notifier.js';
@@ -46,7 +47,10 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
   try {
     const repo = new HookGuardRepository(db);
     const session = repo.getSession(event.sessionId);
-    const recentEvents = repo.getRecentEvents(event.sessionId, 50);
+    if (!event.sessionTitle && event.transcriptPath && !session?.title) {
+      event.sessionTitle = parseSessionTitleFromJsonl(event.transcriptPath);
+    }
+    const recentEvents = repo.getRecentEvents(event.sessionId, 100);
 
     const activeInFlightCommands =
       config.concurrency_guard.enabled && event.actionType === 'shell'

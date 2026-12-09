@@ -1,9 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type {
-  ActionType,
-  EvaluationAlert,
-  EvaluationResult,
-  NormalizedHookEvent,
+import {
+  sanitizeSessionTitle,
+  type ActionType,
+  type Decision,
+  type EvaluationAlert,
+  type EvaluationResult,
+  type NormalizedHookEvent,
 } from '../adapters/types.js';
 import type { TokenCostEstimate } from '../engine/budget.js';
 import type { ActiveInFlightCommand } from '../engine/concurrency.js';
@@ -12,6 +14,7 @@ import { resolveProjectId } from '../utils/project.js';
 
 export interface SessionRecord {
   id: string;
+  title?: string | null;
   agent: string;
   workspace_path: string;
   project_id: string | null;
@@ -115,26 +118,30 @@ export class HookGuardRepository {
     return stmt.all(limit) as unknown as SessionRecord[];
   }
 
-  getRecentEvents(sessionId: string, limit = 50): HistoricalToolEvent[] {
+  getRecentEvents(sessionId: string, limit = 100): HistoricalToolEvent[] {
     const stmt = this.db.prepare(`
-      SELECT action_type, target, normalized_hash, is_error, created_at
+      SELECT tool_name, action_type, target, normalized_hash, decision, is_error, created_at
       FROM tool_events
       WHERE session_id = ? AND phase = 'pre'
       ORDER BY created_at DESC, id DESC
       LIMIT ?
     `);
     const rows = stmt.all(sessionId, limit) as Array<{
+      tool_name: string;
       action_type: string;
       target: string;
       normalized_hash: string;
+      decision: string;
       is_error: number;
       created_at: number;
     }>;
 
     return rows.map((row) => ({
+      toolName: row.tool_name,
       actionType: row.action_type as ActionType,
       target: row.target,
       normalizedHash: row.normalized_hash,
+      decision: row.decision as Decision,
       isError: row.is_error === 1,
       createdAt: row.created_at,
     }));
@@ -250,6 +257,7 @@ export class HookGuardRepository {
   ): void {
     const now = event.timestamp;
     const projectId = resolveProjectId(event.cwd);
+    const sessionTitle = sanitizeSessionTitle(event.sessionTitle) ?? null;
     const blockedInc = result.decision === 'block' ? 1 : 0;
     const warnedInc = result.decision === 'warn' ? 1 : 0;
     const loopInc = result.alerts.filter(
@@ -274,14 +282,15 @@ export class HookGuardRepository {
         this.db
           .prepare(`
             INSERT INTO sessions (
-              id, agent, workspace_path, project_id, model_name, status,
+              id, title, agent, workspace_path, project_id, model_name, status,
               total_calls, blocked_calls, warned_calls, loop_alerts,
               estimated_input_tokens, estimated_cached_tokens, estimated_output_tokens, estimated_cost_usd,
               budget_limit_usd, started_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `)
           .run(
             event.sessionId,
+            sessionTitle,
             event.agent,
             event.cwd,
             projectId,
@@ -309,6 +318,7 @@ export class HookGuardRepository {
           .prepare(`
             UPDATE sessions
             SET
+              title = CASE WHEN title IS NULL OR title = '' THEN COALESCE(?, title) ELSE title END,
               project_id = COALESCE(project_id, ?),
               model_name = COALESCE(?, model_name),
               status = ?,
@@ -325,6 +335,7 @@ export class HookGuardRepository {
             WHERE id = ?
           `)
           .run(
+            sessionTitle,
             projectId,
             event.modelName ?? null,
             nextStatus,
@@ -407,6 +418,7 @@ export class HookGuardRepository {
   ): void {
     const now = event.timestamp;
     const projectId = resolveProjectId(event.cwd);
+    const sessionTitle = sanitizeSessionTitle(event.sessionTitle) ?? null;
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -415,14 +427,15 @@ export class HookGuardRepository {
         this.db
           .prepare(`
             INSERT INTO sessions (
-              id, agent, workspace_path, project_id, model_name, status,
+              id, title, agent, workspace_path, project_id, model_name, status,
               total_calls, blocked_calls, warned_calls, loop_alerts,
               estimated_input_tokens, estimated_cached_tokens, estimated_output_tokens, estimated_cost_usd,
               budget_limit_usd, usage_source, usage_watermark_json, started_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, 'active', 0, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, 'active', 0, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `)
           .run(
             event.sessionId,
+            sessionTitle,
             event.agent,
             event.cwd,
             projectId,
@@ -444,6 +457,7 @@ export class HookGuardRepository {
           .prepare(`
             UPDATE sessions
             SET
+              title = CASE WHEN title IS NULL OR title = '' THEN COALESCE(?, title) ELSE title END,
               project_id = COALESCE(project_id, ?),
               estimated_input_tokens = ?,
               estimated_cached_tokens = ?,
@@ -455,6 +469,7 @@ export class HookGuardRepository {
             WHERE id = ?
           `)
           .run(
+            sessionTitle,
             projectId,
             costEstimate.inputTokens,
             costEstimate.cachedInputTokens,
@@ -469,6 +484,7 @@ export class HookGuardRepository {
           .prepare(`
             UPDATE sessions
             SET
+              title = CASE WHEN title IS NULL OR title = '' THEN COALESCE(?, title) ELSE title END,
               project_id = COALESCE(project_id, ?),
               estimated_input_tokens = estimated_input_tokens + ?,
               estimated_cached_tokens = estimated_cached_tokens + ?,
@@ -480,6 +496,7 @@ export class HookGuardRepository {
             WHERE id = ?
           `)
           .run(
+            sessionTitle,
             projectId,
             costEstimate.inputTokens,
             costEstimate.cachedInputTokens,

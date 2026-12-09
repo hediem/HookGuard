@@ -14,6 +14,10 @@ import {
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   api,
+  getProjectBadgeName,
+  getSessionDisplayTitle,
+  getSessionTooltip,
+  getShortSessionId,
   type AlertRecord,
   type OverviewResponse,
   type ProjectRollup,
@@ -476,8 +480,8 @@ export const App: React.FC = () => {
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-border bg-elevated/60 text-zinc-400">
                     <tr>
-                      <th className="px-4 py-3 font-medium">Session ID</th>
-                      <th className="px-4 py-3 font-medium">Agent</th>
+                      <th className="px-4 py-3 font-medium">Session</th>
+                      <th className="px-4 py-3 font-medium">Agent &amp; Project</th>
                       <th className="px-4 py-3 font-medium">Calls</th>
                       <th className="px-4 py-3 font-medium">Blocked</th>
                       <th className="px-4 py-3 font-medium">Loops</th>
@@ -493,44 +497,83 @@ export const App: React.FC = () => {
                         </td>
                       </tr>
                     ) : (
-                      sessions.map((s) => (
-                        <tr
-                          key={s.id}
-                          onClick={() =>
-                            setSelectedSessionId(selectedSessionId === s.id ? null : s.id)
-                          }
-                          className={`cursor-pointer transition-colors hover:bg-elevated/50 ${
-                            selectedSessionId === s.id ? 'bg-indigo-500/10' : ''
-                          }`}
-                        >
-                          <td className="px-4 py-3 font-mono text-zinc-200 max-w-[220px] truncate">
-                            {s.id}
-                          </td>
-                          <td className="px-4 py-3">
-                            <span className="rounded bg-elevated px-2 py-0.5 font-mono text-[11px] text-zinc-300 border border-border">
-                              {s.agent}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3 font-mono text-zinc-300">{s.total_calls}</td>
-                          <td className="px-4 py-3 font-mono text-rose-300">{s.blocked_calls}</td>
-                          <td className="px-4 py-3 font-mono text-amber-300">{s.loop_alerts}</td>
-                          <td className="px-4 py-3 font-mono text-zinc-200">
-                            ${s.estimated_cost_usd.toFixed(4)} / ${s.budget_limit_usd.toFixed(2)}
-                          </td>
-                          <td className="px-4 py-3 text-zinc-500">{timeAgo(s.updated_at)}</td>
-                        </tr>
-                      ))
+                      sessions.map((s) => {
+                        const displayTitle = getSessionDisplayTitle(s);
+                        const projectBadge = getProjectBadgeName(s.workspace_path);
+                        const tooltip = getSessionTooltip(s);
+                        return (
+                          <tr
+                            key={s.id}
+                            title={tooltip}
+                            onClick={() =>
+                              setSelectedSessionId(selectedSessionId === s.id ? null : s.id)
+                            }
+                            className={`cursor-pointer transition-colors hover:bg-elevated/50 ${
+                              selectedSessionId === s.id ? 'bg-indigo-500/10' : ''
+                            }`}
+                          >
+                            <td className="px-4 py-3 max-w-[320px]">
+                              <div
+                                dir="auto"
+                                className={`text-zinc-100 truncate ${
+                                  s.title ? 'font-medium' : 'font-mono'
+                                }`}
+                              >
+                                {displayTitle}
+                              </div>
+                              {s.title && (
+                                <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
+                                  #{getShortSessionId(s.id)}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="rounded bg-elevated px-2 py-0.5 font-mono text-[10px] uppercase text-zinc-300 border border-border">
+                                  {s.agent}
+                                </span>
+                                <span
+                                  title={s.workspace_path}
+                                  className="rounded bg-indigo-500/10 px-2 py-0.5 font-mono text-[10px] text-indigo-300 border border-indigo-500/25 max-w-[140px] truncate"
+                                >
+                                  {projectBadge}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 font-mono text-zinc-300">{s.total_calls}</td>
+                            <td className="px-4 py-3 font-mono text-rose-300">{s.blocked_calls}</td>
+                            <td className="px-4 py-3 font-mono text-amber-300">{s.loop_alerts}</td>
+                            <td className="px-4 py-3 font-mono text-zinc-200">
+                              ${s.estimated_cost_usd.toFixed(4)} / ${s.budget_limit_usd.toFixed(2)}
+                            </td>
+                            <td className="px-4 py-3 text-zinc-500">{timeAgo(s.updated_at)}</td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
               </div>
 
-              {selectedSessionId && (
-                <div className="rounded-xl border border-border bg-surface p-5">
-                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-zinc-100">
-                      Tool Timeline: <span className="font-mono text-indigo-300">{selectedSessionId}</span>
-                    </h3>
+              {selectedSessionId && (() => {
+                const selectedSession = sessions.find((s) => s.id === selectedSessionId);
+                return (
+                  <div className="rounded-xl border border-border bg-surface p-5">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <h3
+                        className="text-sm font-semibold text-zinc-100 flex flex-wrap items-center gap-2"
+                        title={selectedSession ? getSessionTooltip(selectedSession) : selectedSessionId}
+                      >
+                        <span>Tool Timeline:</span>
+                        <span dir="auto" className="text-indigo-300">
+                          {selectedSession ? getSessionDisplayTitle(selectedSession) : selectedSessionId}
+                        </span>
+                        {selectedSession && (
+                          <span className="font-mono text-xs font-normal text-zinc-500">
+                            (#{getShortSessionId(selectedSession.id)})
+                          </span>
+                        )}
+                      </h3>
                     <div className="flex items-center gap-2">
                       <a
                         href={api.getSessionExportUrl(selectedSessionId, 'md')}
@@ -604,7 +647,8 @@ export const App: React.FC = () => {
                     ))}
                   </div>
                 </div>
-              )}
+                );
+              })()}
             </div>
           )}
 
@@ -682,7 +726,13 @@ export const App: React.FC = () => {
             </div>
           )}
 
-          {tab === 'rules' && <RulesEditor onSaved={loadAll} />}
+          {tab === 'rules' && (
+            <RulesEditor
+              onSaved={loadAll}
+              externalMtimeMs={overview?.configMtimeMs}
+              externalConfigPath={overview?.configPath}
+            />
+          )}
         </div>
       </main>
     </div>

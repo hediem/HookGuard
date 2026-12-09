@@ -4,7 +4,11 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { EvaluationResult, NormalizedHookEvent } from '../src/adapters/types.js';
+import {
+  classifyToolAction,
+  type EvaluationResult,
+  type NormalizedHookEvent,
+} from '../src/adapters/types.js';
 import { loadConfig } from '../src/config/loader.js';
 import {
   BudgetSchema,
@@ -142,6 +146,128 @@ describe('1. Token Spike & Progress-Aware Behavioral Misuse Detector', () => {
       },
     );
     expect(activeCodeWrite.decision).toBe('allow');
+  });
+
+  it('ignores UI/meta/bookkeeping tools and blocked events without cascading, while catching real zero-progress loops', () => {
+    // TodoWrite must classify as 'other' (not 'file_write')
+    const todoClassified = classifyToolAction('TodoWrite', { todos: [{ text: 'ship release' }] });
+    expect(todoClassified.actionType).toBe('other');
+
+    const config = HookGuardConfigSchema.parse({
+      token_misuse: {
+        enabled: true,
+        zero_progress_call_threshold: 5,
+        zero_progress_token_threshold: 50_000,
+        misuse_action: 'block',
+      },
+    });
+
+    // End-to-end SQLite history with 3 real operational commands, 9 UI/bookkeeping tools, and 4 blocked calls
+    const dir = makeTempDir();
+    const db = openDatabase(path.join(dir, 'misuse.db'));
+    try {
+      const repo = new HookGuardRepository(db);
+      const record = (
+        toolName: string,
+        actionType: 'shell' | 'file_read' | 'file_write' | 'other',
+        target: string,
+        decision: 'allow' | 'block' = 'allow',
+      ) => {
+        const ev = makeEvent({
+          sessionId: 'deploy-sess',
+          toolName,
+          actionType,
+          target,
+          timestamp: Date.now(),
+        });
+        const res: EvaluationResult = {
+          decision,
+          alerts: [],
+          estimatedInputTokens: 2000,
+          estimatedCachedTokens: 0,
+          estimatedOutputTokens: 100,
+          estimatedCostUsd: 0.01,
+        };
+        repo.recordPreToolEvent(ev, res, `${toolName}:${target}`, 5.0, 2);
+      };
+
+      // 3 operational deploy/release commands
+      record('run_command', 'shell', 'git push origin main --follow-tags');
+      record('run_command', 'shell', 'gh run watch --exit-status');
+      record('run_command', 'shell', 'npm view hookguard-cli version');
+
+      // 9 UI/meta/bookkeeping tool calls across agents
+      for (const metaTool of [
+        'update_focus',
+        'update_steps',
+        'TodoWrite',
+        'TaskUpdate',
+        'TaskCreate',
+        'TaskList',
+        'TaskGet',
+        'ask_question',
+        'update_plan',
+      ]) {
+        const c = classifyToolAction(metaTool, {});
+        record(metaTool, c.actionType, c.target);
+      }
+
+      // 4 previously blocked commands (must not cascade the counter)
+      record('run_command', 'shell', 'rm -rf /tmp/build', 'block');
+      record('run_command', 'shell', 'rm -rf /tmp/cache', 'block');
+      record('read_file', 'file_read', '.env', 'block');
+      record('run_command', 'shell', 'cat .en*', 'block');
+
+      const recent = repo.getRecentEvents('deploy-sess', 100);
+      expect(recent.length).toBe(16);
+
+      // Only 3 unblocked operational calls (< threshold 5) => ALLOWED!
+      const deployNext = evaluateHookEvent(
+        makeEvent({ sessionId: 'deploy-sess', toolName: 'run_command', actionType: 'shell', target: 'docker logs app' }),
+        config,
+        {
+          recentEvents: recent,
+          sessionSpentUsd: 0.3,
+          sessionAlreadyWarned: false,
+          sessionTotalTokens: 90_000,
+        },
+      );
+      expect(deployNext.decision).toBe('allow');
+
+      // Add 2 more real unblocked operational calls => now 5 operational calls (>= threshold 5)
+      record('run_command', 'shell', 'docker logs app');
+      record('run_command', 'shell', 'ssh prod "systemctl status app"');
+      const recentAtThreshold = repo.getRecentEvents('deploy-sess', 100);
+
+      // Calling a UI/bookkeeping tool like update_steps or ask_question must NEVER be blocked even above threshold
+      const metaCallAboveThreshold = evaluateHookEvent(
+        makeEvent({ sessionId: 'deploy-sess', toolName: 'update_steps', actionType: 'other', target: '' }),
+        config,
+        {
+          recentEvents: recentAtThreshold,
+          sessionSpentUsd: 0.4,
+          sessionAlreadyWarned: false,
+          sessionTotalTokens: 95_000,
+        },
+      );
+      expect(metaCallAboveThreshold.decision).toBe('allow');
+
+      // Next operational call with 5+ unblocked operational calls and zero code edits IS blocked
+      const realSpinBlocked = evaluateHookEvent(
+        makeEvent({ sessionId: 'deploy-sess', toolName: 'run_command', actionType: 'shell', target: 'curl localhost:8080/health' }),
+        config,
+        {
+          recentEvents: recentAtThreshold,
+          sessionSpentUsd: 0.4,
+          sessionAlreadyWarned: false,
+          sessionTotalTokens: 95_000,
+        },
+      );
+      expect(realSpinBlocked.decision).toBe('block');
+      expect(realSpinBlocked.matchedRuleId).toBe('token-zero-progress-burn');
+    } finally {
+      db.close();
+    }
   });
 });
 

@@ -13,12 +13,14 @@ export interface OverviewResponse {
   overview: OverviewStats;
   mode: 'enforce' | 'audit';
   configPath: string | null;
+  configMtimeMs?: number;
   dbPath: string;
   budgetLimitUsd: number;
 }
 
 export interface SessionRecord {
   id: string;
+  title?: string | null;
   agent: string;
   workspace_path: string;
   project_id: string | null;
@@ -86,6 +88,8 @@ export interface AlertRecord {
 export interface ConfigResponse {
   configPath: string;
   exists: boolean;
+  mtimeMs?: number;
+  parseError?: string;
   rawYaml: string;
   parsed: {
     mode: string;
@@ -114,6 +118,13 @@ export interface ConfigResponse {
     };
   };
 }
+
+export {
+  getProjectBadgeName,
+  getSessionDisplayTitle,
+  getSessionTooltip,
+  getShortSessionId,
+} from '../utils/sessionFormat';
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -146,7 +157,7 @@ export const api = {
   },
   getConfig: () => fetchJson<ConfigResponse>('/api/config'),
   saveConfig: (rawYaml: string) =>
-    fetchJson<{ ok: boolean; configPath: string; parsed: ConfigResponse['parsed'] }>('/api/config', {
+    fetchJson<{ ok: boolean; configPath: string; mtimeMs?: number; parsed: ConfigResponse['parsed'] }>('/api/config', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ rawYaml }),

@@ -1,5 +1,6 @@
 import {
   classifyToolAction,
+  extractPayloadSessionTitle,
   type EvaluationResult,
   type HookAdapter,
   type HookPhase,
@@ -104,6 +105,7 @@ export const codexAdapter: HookAdapter = {
       agent: 'codex',
       phase,
       sessionId,
+      sessionTitle: extractPayloadSessionTitle(payload),
       toolCallId,
       toolName,
       actionType,

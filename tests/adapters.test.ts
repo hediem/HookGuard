@@ -226,4 +226,29 @@ describe('Hook Adapters', () => {
     expect(postEvent.isError).toBe(true);
     expect(postEvent.errorSummary).toContain('Test suite failed');
   });
+
+  it('extracts and sanitizes sessionTitle from Antigravity lastUserInput and other adapter prompt fields', () => {
+    const agyPayload = {
+      conversationId: 'conv-title-1',
+      hookEventName: 'PreToolUse',
+      lastUserInput:
+        '<CONTEXT_SUMMARY>old context</CONTEXT_SUMMARY><USER_REQUEST>\nیک بهبود UX برای داشبورد:\nنمایش عنوان خوانا برای سشن‌ها\n</USER_REQUEST><ADDITIONAL_METADATA>time</ADDITIONAL_METADATA>',
+      toolCall: { id: 'c1', name: 'read_file', args: { Path: 'src/cli.ts' } },
+    };
+    const agyEvent = detectAdapter(agyPayload).parse(agyPayload);
+    expect(agyEvent.agent).toBe('antigravity');
+    expect(agyEvent.sessionTitle).toBe('یک بهبود UX برای داشبورد: نمایش عنوان خوانا برای سشن‌ها');
+
+    const clinePayload = {
+      taskId: 'cline-task-7',
+      hookName: 'PreToolUse',
+      task: 'Refactor authentication middleware and add unit tests for token expiry validation across routes',
+      preToolUse: { toolName: 'execute_command', parameters: { command: 'pnpm test' } },
+    };
+    const clineEvent = detectAdapter(clinePayload).parse(clinePayload);
+    expect(clineEvent.agent).toBe('cline');
+    expect(clineEvent.sessionTitle).toBeDefined();
+    expect(Array.from(clineEvent.sessionTitle!).length).toBeLessThanOrEqual(70);
+    expect(clineEvent.sessionTitle!.endsWith('…')).toBe(true);
+  });
 });

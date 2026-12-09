@@ -1,6 +1,7 @@
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY,
+  title TEXT,
   agent TEXT NOT NULL,
   workspace_path TEXT NOT NULL,
   project_id TEXT,

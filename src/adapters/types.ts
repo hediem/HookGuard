@@ -19,6 +19,7 @@ export interface NormalizedHookEvent {
   agent: AgentType;
   phase: HookPhase;
   sessionId: string;
+  sessionTitle?: string;
   toolCallId?: string;
   toolName: string;
   actionType: ActionType;
@@ -132,11 +133,60 @@ export function extractWriteContent(args: Record<string, unknown>): string | und
   return undefined;
 }
 
+const EXPLICIT_BOOKKEEPING_META_TOOLS = new Set([
+  'updatefocus',
+  'updatesteps',
+  'updateplan',
+  'todowrite',
+  'todoread',
+  'taskcreate',
+  'taskupdate',
+  'tasklist',
+  'taskget',
+  'askquestion',
+  'askuserquestion',
+  'askfollowupquestion',
+  'enterplanmode',
+  'exitplanmode',
+  'planmoderespond',
+  'switchmode',
+  'attemptcompletion',
+  'managetask',
+  'managesubagents',
+  'sendmessage',
+  'think',
+]);
+
+export function isExplicitMetaToolName(toolName?: string): boolean {
+  if (!toolName) return false;
+  const normalized = toolName.trim().toLowerCase().replace(/[-_\s]/g, '');
+  return EXPLICIT_BOOKKEEPING_META_TOOLS.has(normalized);
+}
+
+export function isBookkeepingOrMetaTool(
+  toolName?: string,
+  actionType?: ActionType | string,
+  target?: string,
+): boolean {
+  if (isExplicitMetaToolName(toolName)) {
+    return true;
+  }
+  // Pure internal/UI tools with actionType === 'other' and no operational target (no URL/query/path/cmd)
+  if (actionType === 'other' && !(target ?? '').trim()) {
+    return true;
+  }
+  return false;
+}
+
 export function classifyToolAction(toolName: string, args: Record<string, unknown>): {
   actionType: ActionType;
   target: string;
   contentPreview?: string;
 } {
+  if (isExplicitMetaToolName(toolName)) {
+    return { actionType: 'other', target: '' };
+  }
+
   const lower = toolName.toLowerCase();
 
   // Shell / terminal execution tools
@@ -227,6 +277,72 @@ export function pickString(
     if (typeof val === 'string' && val.length > 0) {
       return val;
     }
+  }
+  return undefined;
+}
+
+const MAX_SESSION_TITLE_CHARS = 70;
+
+/**
+ * Cleans a raw prompt or conversation title into a single-line human-readable label
+ * (stripping wrapper XML tags like `<USER_REQUEST>`, collapsing whitespace, and capping at ~70 chars).
+ */
+export function sanitizeSessionTitle(
+  raw: unknown,
+  maxChars = MAX_SESSION_TITLE_CHARS,
+): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+
+  let text = raw;
+  const userReqMatch = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i.exec(text);
+  if (userReqMatch?.[1]) {
+    text = userReqMatch[1];
+  }
+
+  // Strip common IDE/system metadata wrapper blocks if present
+  text = text
+    .replace(/<(?:system-reminder|ide_opened_file|ide_selection|ADDITIONAL_METADATA|CONTEXT_SUMMARY|environment_context)>[\s\S]*?<\/(?:system-reminder|ide_opened_file|ide_selection|ADDITIONAL_METADATA|CONTEXT_SUMMARY|environment_context)>/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!text) return undefined;
+
+  const codePoints = Array.from(text);
+  if (codePoints.length <= maxChars) {
+    return text;
+  }
+  return `${codePoints.slice(0, Math.max(1, maxChars - 1)).join('').trimEnd()}…`;
+}
+
+const PAYLOAD_TITLE_KEYS = [
+  'lastUserInput',
+  'last_user_input',
+  'sessionTitle',
+  'session_title',
+  'conversationTitle',
+  'conversation_title',
+  'chatTitle',
+  'chat_title',
+  'taskTitle',
+  'task_title',
+  'title',
+  'summary',
+  'userPrompt',
+  'user_prompt',
+  'prompt',
+  'userMessage',
+  'user_message',
+  'task',
+];
+
+export function extractPayloadSessionTitle(
+  ...records: Array<Record<string, unknown> | undefined>
+): string | undefined {
+  for (const rec of records) {
+    if (!rec) continue;
+    const raw = pickString(rec, PAYLOAD_TITLE_KEYS);
+    const cleaned = sanitizeSessionTitle(raw);
+    if (cleaned) return cleaned;
   }
   return undefined;
 }

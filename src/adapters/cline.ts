@@ -1,5 +1,6 @@
 import {
   classifyToolAction,
+  extractPayloadSessionTitle,
   type EvaluationResult,
   type HookAdapter,
   type HookPhase,
@@ -71,6 +72,7 @@ export const clineAdapter: HookAdapter = {
       agent: 'cline',
       phase,
       sessionId,
+      sessionTitle: extractPayloadSessionTitle(payload, toolPayload),
       toolCallId: typeof toolPayload.toolCallId === 'string' ? toolPayload.toolCallId : undefined,
       toolName,
       actionType,

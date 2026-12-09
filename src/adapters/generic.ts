@@ -1,5 +1,6 @@
 import {
   classifyToolAction,
+  extractPayloadSessionTitle,
   type EvaluationResult,
   type HookAdapter,
   type HookPhase,
@@ -62,6 +63,7 @@ export const genericAdapter: HookAdapter = {
       agent: 'generic',
       phase,
       sessionId,
+      sessionTitle: extractPayloadSessionTitle(payload),
       toolCallId,
       toolName,
       actionType,

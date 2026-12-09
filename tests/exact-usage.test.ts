@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { BudgetSchema } from '../src/config/schema.js';
 import {
   computeExactUsageDelta,
+  parseSessionTitleFromJsonl,
   parseSessionUsageFromJsonl,
 } from '../src/engine/usage-ingestor.js';
 import { openDatabase } from '../src/storage/db.js';
@@ -213,6 +214,80 @@ describe('Exact Token Usage Ingestion', () => {
 
       const fallbackSess = repo.getSession('fallback-cli-sess');
       expect(fallbackSess?.usage_source).toBe('estimated');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('extracts session title from Claude Code and Codex JSONL transcripts and backfills sessions.title on hookguard log', () => {
+    const dir = makeTempDir();
+    const dbPath = path.join(dir, 'data.db');
+    const claudeLog = path.join(dir, 'claude-title.jsonl');
+    const codexLog = path.join(dir, 'codex-title.jsonl');
+
+    fs.writeFileSync(
+      claudeLog,
+      [
+        JSON.stringify({
+          type: 'user',
+          message: {
+            role: 'user',
+            content: [{ type: 'text', text: 'Fix SSE config reload and session title display' }],
+          },
+        }),
+        JSON.stringify({
+          type: 'assistant',
+          message: { usage: { input_tokens: 1200, output_tokens: 300 } },
+        }),
+      ].join('\n'),
+      'utf8',
+    );
+
+    fs.writeFileSync(
+      codexLog,
+      [
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            role: 'user',
+            content: [
+              { type: 'input_text', text: '<environment_context>cwd: /repo</environment_context>' },
+              { type: 'input_text', text: 'Audit SQLite migrations for sessions.title column' },
+            ],
+          },
+        }),
+      ].join('\n'),
+      'utf8',
+    );
+
+    expect(parseSessionTitleFromJsonl(claudeLog)).toBe(
+      'Fix SSE config reload and session title display',
+    );
+    expect(parseSessionTitleFromJsonl(codexLog)).toBe(
+      'Audit SQLite migrations for sessions.title column',
+    );
+
+    const r = spawnSync(process.execPath, [CLI_PATH, 'log'], {
+      cwd: dir,
+      input: JSON.stringify({
+        session_id: 'claude-jsonl-title-sess',
+        hook_event_name: 'PostToolUse',
+        cwd: dir,
+        transcript_path: claudeLog,
+        tool_name: 'Bash',
+        tool_input: { command: 'pnpm test' },
+        tool_response: { stdout: 'ok' },
+      }),
+      encoding: 'utf8',
+      env: { ...process.env, HOOKGUARD_DB: dbPath },
+    });
+    expect(r.status).toBe(0);
+
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new HookGuardRepository(db);
+      const sess = repo.getSession('claude-jsonl-title-sess');
+      expect(sess?.title).toBe('Fix SSE config reload and session title display');
     } finally {
       db.close();
     }

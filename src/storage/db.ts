@@ -61,9 +61,15 @@ function getColumnNames(db: DatabaseSync, table: string): Set<string> {
 
 function ensureMigrations(db: DatabaseSync): void {
   const sessionCols = getColumnNames(db, 'sessions');
+  if (!sessionCols.has('title')) {
+    execWithRetry(db, 'ALTER TABLE sessions ADD COLUMN title TEXT;');
+  }
   if (!sessionCols.has('project_id')) {
     execWithRetry(db, 'ALTER TABLE sessions ADD COLUMN project_id TEXT;');
     execWithRetry(db, 'CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id, updated_at DESC);');
+  }
+  if (!sessionCols.has('model_name')) {
+    execWithRetry(db, 'ALTER TABLE sessions ADD COLUMN model_name TEXT;');
   }
   if (!sessionCols.has('estimated_cached_tokens')) {
     execWithRetry(

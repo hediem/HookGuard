@@ -1,5 +1,6 @@
 import {
   classifyToolAction,
+  extractPayloadSessionTitle,
   type EvaluationResult,
   type HookAdapter,
   type HookPhase,
@@ -94,6 +95,7 @@ export const claudeCodeAdapter: HookAdapter = {
       agent: 'claude-code',
       phase,
       sessionId,
+      sessionTitle: extractPayloadSessionTitle(payload),
       toolCallId,
       toolName,
       actionType,

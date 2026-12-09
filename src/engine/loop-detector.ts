@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { ActionType, EvaluationAlert, NormalizedHookEvent } from '../adapters/types.js';
+import type { ActionType, Decision, EvaluationAlert, NormalizedHookEvent } from '../adapters/types.js';
 import type { LoopDetectionConfig } from '../config/schema.js';
 
 export interface HistoricalToolEvent {
@@ -8,6 +8,8 @@ export interface HistoricalToolEvent {
   normalizedHash: string;
   isError: boolean;
   createdAt: number;
+  toolName?: string;
+  decision?: Decision;
 }
 
 export interface LoopCheckResult {

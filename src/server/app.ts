@@ -4,8 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
-import { DEFAULT_CONFIG_YAML } from '../config/defaults.js';
-import { loadConfig, parseConfigYaml } from '../config/loader.js';
+import { DEFAULT_CONFIG_YAML, getDefaultConfig } from '../config/defaults.js';
+import {
+  findConfigFile,
+  loadConfig,
+  parseConfigYaml,
+  resolveWritableConfigPath,
+} from '../config/loader.js';
 import { HookGuardConfigSchema, type RuleConfig } from '../config/schema.js';
 import { openDatabase, resolveDatabasePath } from '../storage/db.js';
 import {
@@ -70,6 +75,9 @@ function formatSessionAuditMarkdown(
   lines.push('');
   lines.push('| Metric | Value |');
   lines.push('| :--- | :--- |');
+  if (session.title) {
+    lines.push(`| Title | ${session.title.replace(/\|/g, '\\|')} |`);
+  }
   lines.push(`| Agent | \`${session.agent}\` |`);
   lines.push(`| Workspace | \`${session.workspace_path}\` |`);
   lines.push(`| Status | \`${session.status}\` |`);
@@ -174,6 +182,28 @@ function displayPath(p: string): string {
   return p;
 }
 
+function getFileMtimeMs(filePath: string | null): number {
+  if (!filePath) return 0;
+  try {
+    return Math.trunc(fs.statSync(filePath).mtimeMs);
+  } catch {
+    return 0;
+  }
+}
+
+function loadConfigSafe(cwd: string, explicitPath?: string) {
+  const activePath = explicitPath ? path.resolve(explicitPath) : findConfigFile(cwd);
+  const resolvedPath = activePath && fs.existsSync(activePath) ? activePath : null;
+  const mtimeMs = getFileMtimeMs(resolvedPath);
+  try {
+    const { config, configPath } = loadConfig(cwd, explicitPath);
+    return { config, configPath, mtimeMs: getFileMtimeMs(configPath), parseError: undefined };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Invalid YAML configuration';
+    return { config: getDefaultConfig(), configPath: resolvedPath, mtimeMs, parseError: message };
+  }
+}
+
 export function createDashboardServer(options: DashboardServerOptions): http.Server {
   const uiDir = resolveUiDistDir();
 
@@ -204,13 +234,28 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
           const streamDb = openDatabase(options.dbPath);
           try {
             const streamRepo = new HookGuardRepository(streamDb);
-            const { config, configPath } = loadConfig(options.cwd, options.configPath);
+            const { config, configPath, mtimeMs: configMtimeMs } = loadConfigSafe(
+              options.cwd,
+              options.configPath,
+            );
             const overview = streamRepo.getOverviewStats();
             const sessions = streamRepo.listSessions(50);
             const projects = streamRepo.listProjectRollups(20);
             const alerts = streamRepo.listAlerts({ limit: 100 });
             const blockedEvents = streamRepo.listToolEvents({ decision: 'block', limit: 30 });
-            const signature = `${overview.totalCalls}:${overview.blockedCalls}:${overview.warnedCalls}:${overview.loopAlerts}:${alerts[0]?.id ?? 0}:${sessions[0]?.updated_at ?? 0}`;
+            const signature = [
+              overview.totalCalls,
+              overview.blockedCalls,
+              overview.warnedCalls,
+              overview.loopAlerts,
+              alerts[0]?.id ?? 0,
+              sessions[0]?.updated_at ?? 0,
+              configPath ?? 'default',
+              configMtimeMs,
+              config.mode,
+              config.budget.session_limit_usd,
+              config.rules.length,
+            ].join(':');
             return {
               signature,
               payload: {
@@ -218,6 +263,7 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
                   overview,
                   mode: config.mode,
                   configPath: configPath ? displayPath(configPath) : null,
+                  configMtimeMs,
                   dbPath: displayPath(resolveDatabasePath(options.dbPath)),
                   budgetLimitUsd: config.budget.session_limit_usd,
                 },
@@ -273,11 +319,15 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
           const repo = new HookGuardRepository(db);
 
           if (pathname === '/api/overview' && req.method === 'GET') {
-            const { config, configPath } = loadConfig(options.cwd, options.configPath);
+            const { config, configPath, mtimeMs: configMtimeMs } = loadConfigSafe(
+              options.cwd,
+              options.configPath,
+            );
             sendJson(res, 200, {
               overview: repo.getOverviewStats(),
               mode: config.mode,
               configPath: configPath ? displayPath(configPath) : null,
+              configMtimeMs,
               dbPath: displayPath(resolveDatabasePath(options.dbPath)),
               budgetLimitUsd: config.budget.session_limit_usd,
             });
@@ -377,8 +427,7 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
               return;
             }
 
-            const { configPath } = loadConfig(options.cwd, options.configPath);
-            const targetPath = configPath ?? path.join(options.cwd, 'hookguard.yaml');
+            const targetPath = resolveWritableConfigPath(options.cwd, options.configPath);
             const existingRaw = fs.existsSync(targetPath)
               ? fs.readFileSync(targetPath, 'utf8')
               : DEFAULT_CONFIG_YAML;
@@ -400,6 +449,7 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
               ok: true,
               rule: newRule,
               configPath: displayPath(targetPath),
+              mtimeMs: getFileMtimeMs(targetPath),
               parsed: validated,
             });
             return;
@@ -422,14 +472,20 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
           }
 
           if (pathname === '/api/config' && req.method === 'GET') {
-            const { config, configPath } = loadConfig(options.cwd, options.configPath);
+            const { config, configPath, mtimeMs, parseError } = loadConfigSafe(
+              options.cwd,
+              options.configPath,
+            );
+            const writablePath = resolveWritableConfigPath(options.cwd, options.configPath);
             const rawYaml =
               configPath && fs.existsSync(configPath)
                 ? fs.readFileSync(configPath, 'utf8')
                 : DEFAULT_CONFIG_YAML;
             sendJson(res, 200, {
-              configPath: displayPath(configPath ?? path.join(options.cwd, 'hookguard.yaml')),
+              configPath: displayPath(configPath ?? writablePath),
               exists: Boolean(configPath),
+              mtimeMs,
+              parseError,
               rawYaml,
               parsed: config,
             });
@@ -443,8 +499,7 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
               return;
             }
 
-            const { configPath } = loadConfig(options.cwd, options.configPath);
-            const targetPath = configPath ?? path.join(options.cwd, 'hookguard.yaml');
+            const targetPath = resolveWritableConfigPath(options.cwd, options.configPath);
 
             let parsed;
             try {
@@ -460,7 +515,8 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
 
             sendJson(res, 200, {
               ok: true,
-              configPath: targetPath,
+              configPath: displayPath(targetPath),
+              mtimeMs: getFileMtimeMs(targetPath),
               parsed,
             });
             return;

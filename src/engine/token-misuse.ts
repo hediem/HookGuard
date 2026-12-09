@@ -1,4 +1,8 @@
-import type { EvaluationAlert, NormalizedHookEvent } from '../adapters/types.js';
+import {
+  isBookkeepingOrMetaTool,
+  type EvaluationAlert,
+  type NormalizedHookEvent,
+} from '../adapters/types.js';
 import type { TokenMisuseConfig } from '../config/schema.js';
 import { isDocOrReceiptFile } from './bloat-detector.js';
 import type { TokenCostEstimate } from './budget.js';
@@ -65,10 +69,20 @@ export function evaluateTokenMisuse(
   }
 
   // 2. Progress-aware zero-progress token burn check (PreToolUse only)
-  // Never penalize a turn that is actively writing productive source code.
-  if (event.phase === 'pre' && !isProductiveCodeWrite(event.actionType, event.target)) {
+  // Never penalize a turn that is actively writing productive source code or calling UI/meta/bookkeeping tools.
+  if (
+    event.phase === 'pre' &&
+    !isProductiveCodeWrite(event.actionType, event.target) &&
+    !isBookkeepingOrMetaTool(event.toolName, event.actionType, event.target)
+  ) {
     let callsSinceCodeWrite = 0;
     for (const prev of recentEvents) {
+      if (prev.decision === 'block') {
+        continue;
+      }
+      if (isBookkeepingOrMetaTool(prev.toolName, prev.actionType, prev.target)) {
+        continue;
+      }
       if (isProductiveCodeWrite(prev.actionType, prev.target)) {
         break;
       }

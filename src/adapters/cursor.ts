@@ -1,4 +1,5 @@
 import {
+  extractPayloadSessionTitle,
   type ActionType,
   type EvaluationResult,
   type HookAdapter,
@@ -117,6 +118,7 @@ export const cursorAdapter: HookAdapter = {
       agent: 'cursor',
       phase,
       sessionId,
+      sessionTitle: extractPayloadSessionTitle(payload),
       toolCallId,
       toolName,
       actionType,

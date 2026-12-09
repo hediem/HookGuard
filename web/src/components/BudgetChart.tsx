@@ -1,5 +1,10 @@
 import React from 'react';
-import type { SessionRecord } from '../api/client';
+import {
+  getProjectBadgeName,
+  getSessionDisplayTitle,
+  getSessionTooltip,
+  type SessionRecord,
+} from '../api/client';
 
 interface BudgetChartProps {
   sessions: SessionRecord[];
@@ -27,16 +32,31 @@ export const BudgetChart: React.FC<BudgetChartProps> = ({ sessions }) => {
             : pct >= 80
               ? 'bg-amber-400'
               : 'bg-indigo-500';
+        const displayTitle = getSessionDisplayTitle(session);
+        const projectBadge = getProjectBadgeName(session.workspace_path);
+        const tooltip = getSessionTooltip(session);
 
         return (
           <div key={session.id} className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <div className="flex items-center gap-2 truncate">
-                <span className="font-mono text-zinc-200 truncate max-w-[200px]">
-                  {session.id}
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-1.5 min-w-0 truncate">
+                <span
+                  dir="auto"
+                  title={tooltip}
+                  className={`text-zinc-200 truncate max-w-[240px] ${
+                    session.title ? 'font-medium' : 'font-mono'
+                  }`}
+                >
+                  {displayTitle}
                 </span>
-                <span className="rounded bg-elevated px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-zinc-400 border border-border">
+                <span className="shrink-0 rounded bg-elevated px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-zinc-400 border border-border">
                   {session.agent}
+                </span>
+                <span
+                  title={session.workspace_path}
+                  className="shrink-0 rounded bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300 border border-indigo-500/25 truncate max-w-[120px]"
+                >
+                  {projectBadge}
                 </span>
               </div>
               <div className="font-mono text-zinc-400 shrink-0">

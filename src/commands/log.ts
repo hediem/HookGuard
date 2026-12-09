@@ -7,6 +7,7 @@ import { computeTargetHash } from '../engine/loop-detector.js';
 import { evaluateTokenMisuse } from '../engine/token-misuse.js';
 import {
   computeExactUsageDelta,
+  parseSessionTitleFromJsonl,
   parseSessionUsageFromJsonl,
   type UsageWatermark,
 } from '../engine/usage-ingestor.js';
@@ -44,6 +45,10 @@ export async function runLogCommand(options: LogCommandOptions = {}): Promise<vo
   const db = openDatabase();
   try {
     const repo = new HookGuardRepository(db);
+    const existingSession = repo.getSession(event.sessionId);
+    if (!event.sessionTitle && event.transcriptPath && !existingSession?.title) {
+      event.sessionTitle = parseSessionTitleFromJsonl(event.transcriptPath);
+    }
     const normalizedHash = computeTargetHash(event.actionType, event.target);
     const rawStepEstimate = estimateEventCost(event, config.budget);
     const postSpikeCheck = evaluateTokenMisuse(
@@ -59,7 +64,6 @@ export async function runLogCommand(options: LogCommandOptions = {}): Promise<vo
     if (config.budget.exact_usage_ingestion && event.transcriptPath) {
       const snapshot = parseSessionUsageFromJsonl(event.transcriptPath);
       if (snapshot) {
-        const existingSession = repo.getSession(event.sessionId);
         let prevWatermark: UsageWatermark | undefined;
         if (existingSession?.usage_watermark_json) {
           try {

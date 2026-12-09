@@ -1,4 +1,5 @@
 import {
+  extractPayloadSessionTitle,
   extractWriteContent,
   type ActionType,
   type EvaluationResult,
@@ -85,6 +86,7 @@ export const windsurfAdapter: HookAdapter = {
       agent: 'windsurf',
       phase,
       sessionId,
+      sessionTitle: extractPayloadSessionTitle(payload, toolInfo),
       toolCallId,
       toolName,
       actionType,

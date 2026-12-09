@@ -130,6 +130,37 @@ describe('Dashboard v2 (SSE stream, One-Click Block Rule, Session Audit Export)'
       // 5. Missing session returns 404
       const missingRes = await fetch(`${base}/api/sessions/does-not-exist/export?format=md`);
       expect(missingRes.status).toBe(404);
+
+      // 6. External edits to hookguard.yaml on disk push an SSE `event: update` automatically
+      const syncController = new AbortController();
+      const syncSseRes = await fetch(`${base}/api/stream`, { signal: syncController.signal });
+      const syncReader = syncSseRes.body!.getReader();
+      const initialFrame = new TextDecoder().decode((await syncReader.read()).value);
+      expect(initialFrame).toContain('event: snapshot');
+      expect(initialFrame).toContain('"mode":"enforce"');
+
+      // Modify hookguard.yaml directly on disk (outside the dashboard API) with a distinct mtime
+      const cfgFile = path.join(dir, 'hookguard.yaml');
+      fs.writeFileSync(
+        cfgFile,
+        'version: 1\nmode: audit\nbudget:\n  session_limit_usd: 19.5\n',
+        'utf8',
+      );
+      const futureTime = new Date(Date.now() + 5000);
+      fs.utimesSync(cfgFile, futureTime, futureTime);
+
+      const updateChunk = await syncReader.read();
+      const updateFrame = new TextDecoder().decode(updateChunk.value);
+      syncController.abort();
+
+      expect(updateFrame).toContain('event: update');
+      expect(updateFrame).toContain('"mode":"audit"');
+      expect(updateFrame).toContain('"budgetLimitUsd":19.5');
+
+      const cfgApiRes = await fetch(`${base}/api/config`);
+      const cfgApiData = (await cfgApiRes.json()) as { mtimeMs: number; rawYaml: string };
+      expect(cfgApiData.mtimeMs).toBeGreaterThan(0);
+      expect(cfgApiData.rawYaml).toContain('session_limit_usd: 19.5');
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
