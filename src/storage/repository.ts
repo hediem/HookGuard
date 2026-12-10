@@ -29,6 +29,8 @@ export interface SessionRecord {
   estimated_output_tokens: number;
   estimated_cost_usd: number;
   budget_limit_usd: number;
+  extra_calls?: number;
+  extra_budget_usd?: number;
   usage_source?: string;
   usage_watermark_json?: string | null;
   started_at: number;
@@ -120,7 +122,7 @@ export class HookGuardRepository {
 
   getRecentEvents(sessionId: string, limit = 100): HistoricalToolEvent[] {
     const stmt = this.db.prepare(`
-      SELECT tool_name, action_type, target, normalized_hash, decision, is_error, created_at
+      SELECT tool_name, action_type, target, normalized_hash, decision, matched_rule_id, is_error, created_at
       FROM tool_events
       WHERE session_id = ? AND phase = 'pre'
       ORDER BY created_at DESC, id DESC
@@ -132,6 +134,7 @@ export class HookGuardRepository {
       target: string;
       normalized_hash: string;
       decision: string;
+      matched_rule_id: string | null;
       is_error: number;
       created_at: number;
     }>;
@@ -142,6 +145,7 @@ export class HookGuardRepository {
       target: row.target,
       normalizedHash: row.normalized_hash,
       decision: row.decision as Decision,
+      matchedRuleId: row.matched_rule_id,
       isError: row.is_error === 1,
       createdAt: row.created_at,
     }));
@@ -690,6 +694,82 @@ export class HookGuardRepository {
         LIMIT ?
       `)
       .all(now, limit) as unknown as AllowOnceGrantRecord[];
+  }
+
+  resolveSessionByIdOrPrefix(sessionIdOrPrefix?: string): SessionRecord | undefined {
+    if (!sessionIdOrPrefix || !sessionIdOrPrefix.trim()) {
+      return this.listSessions(1)[0];
+    }
+    const trimmed = sessionIdOrPrefix.trim();
+    const exact = this.getSession(trimmed);
+    if (exact) return exact;
+
+    return this.db
+      .prepare('SELECT * FROM sessions WHERE id LIKE ? ORDER BY updated_at DESC LIMIT 1')
+      .get(`${trimmed}%`) as SessionRecord | undefined;
+  }
+
+  extendSession(options: {
+    sessionId?: string;
+    addCalls?: number;
+    addBudgetUsd?: number;
+    now?: number;
+  }): SessionRecord | undefined {
+    const addCalls = Math.max(0, Math.trunc(options.addCalls ?? 0));
+    const addBudgetUsd = Math.max(0, Number(options.addBudgetUsd ?? 0));
+    const now = options.now ?? Date.now();
+
+    const target = this.resolveSessionByIdOrPrefix(options.sessionId);
+    if (!target) return undefined;
+
+    this.db
+      .prepare(`
+        UPDATE sessions
+        SET
+          extra_calls = COALESCE(extra_calls, 0) + ?,
+          extra_budget_usd = COALESCE(extra_budget_usd, 0.0) + ?,
+          budget_limit_usd = budget_limit_usd + ?,
+          status = CASE WHEN status IN ('budget_exceeded', 'budget_warned') THEN 'active' ELSE status END,
+          updated_at = ?
+        WHERE id = ?
+      `)
+      .run(addCalls, addBudgetUsd, addBudgetUsd, now, target.id);
+
+    return this.getSession(target.id);
+  }
+
+  pruneOldRecords(olderThanMs: number): {
+    deletedSessions: number;
+    deletedEvents: number;
+    deletedAlerts: number;
+    deletedGrants: number;
+  } {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const alertsRes = this.db
+        .prepare('DELETE FROM alerts WHERE session_id IN (SELECT id FROM sessions WHERE updated_at < ?) OR created_at < ?')
+        .run(olderThanMs, olderThanMs);
+      const eventsRes = this.db
+        .prepare('DELETE FROM tool_events WHERE session_id IN (SELECT id FROM sessions WHERE updated_at < ?) OR created_at < ?')
+        .run(olderThanMs, olderThanMs);
+      const sessionsRes = this.db
+        .prepare('DELETE FROM sessions WHERE updated_at < ?')
+        .run(olderThanMs);
+      const grantsRes = this.db
+        .prepare('DELETE FROM allow_once_grants WHERE expires_at < ? OR (consumed_at IS NOT NULL AND consumed_at < ?)')
+        .run(olderThanMs, olderThanMs);
+
+      this.db.exec('COMMIT');
+      return {
+        deletedSessions: Number(sessionsRes.changes),
+        deletedEvents: Number(eventsRes.changes),
+        deletedAlerts: Number(alertsRes.changes),
+        deletedGrants: Number(grantsRes.changes),
+      };
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
   }
 
   listProjectRollups(limit = 20): ProjectRollup[] {

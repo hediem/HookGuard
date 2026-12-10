@@ -126,9 +126,6 @@ export const SecretDlpSchema = z
       .default([
         '**/*.test.*',
         '**/*.spec.*',
-        '**/.env.example',
-        '**/.env.sample',
-        '**/.env.template',
       ]),
   })
   .superRefine((cfg, ctx) => {
@@ -157,6 +154,7 @@ export const TokenMisuseSchema = z.object({
   zero_progress_call_threshold: z.number().int().min(3).default(15),
   zero_progress_token_threshold: z.number().int().min(1000).default(80000),
   misuse_action: z.enum(['block', 'warn']).default('block'),
+  warn_cooldown_calls: z.number().int().min(1).max(200).default(15),
 });
 
 export const NotificationsSchema = z.object({
@@ -171,6 +169,7 @@ export const HookGuardConfigSchema = z.object({
   version: z.literal(1).default(1),
   extends: z.union([z.string().min(1), z.array(z.string().min(1))]).optional(),
   mode: z.enum(['enforce', 'audit']).default('enforce'),
+  retention_days: z.number().int().min(1).max(3650).optional(),
   presets: z
     .array(z.enum(['recommended', 'autonomous', 'database-safe', 'cloud-safe']))
     .default(['recommended']),

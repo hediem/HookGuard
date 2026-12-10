@@ -86,6 +86,12 @@ function ensureMigrations(db: DatabaseSync): void {
   if (!sessionCols.has('usage_watermark_json')) {
     execWithRetry(db, 'ALTER TABLE sessions ADD COLUMN usage_watermark_json TEXT;');
   }
+  if (!sessionCols.has('extra_calls')) {
+    execWithRetry(db, 'ALTER TABLE sessions ADD COLUMN extra_calls INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!sessionCols.has('extra_budget_usd')) {
+    execWithRetry(db, 'ALTER TABLE sessions ADD COLUMN extra_budget_usd REAL NOT NULL DEFAULT 0.0;');
+  }
 
   const eventCols = getColumnNames(db, 'tool_events');
   if (!eventCols.has('completed_at')) {

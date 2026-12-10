@@ -1,0 +1,29 @@
+{
+  "description": "HookGuard synchronous PreToolUse guardrail and PostToolUse telemetry logger",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hookguard check --adapter claude-code",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hookguard log --adapter claude-code",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -6,7 +6,7 @@
 [![npm downloads](https://img.shields.io/npm/dm/hookguard-cli.svg)](https://www.npmjs.com/package/hookguard-cli)
 [![License: MIT](https://img.shields.io/badge/License-MIT-indigo.svg)](./LICENSE)
 [![Node >= 22.5](https://img.shields.io/badge/Node-%3E%3D22.5-emerald.svg)](https://nodejs.org/)
-[![Tests](https://img.shields.io/badge/Tests-97%20passing-brightgreen.svg)](#development--contributing)
+[![Tests](https://img.shields.io/badge/Tests-103%20passing-brightgreen.svg)](#development--contributing)
 
 HookGuard runs locally as a synchronous lifecycle hook (**<50ms overhead**) in front of **8 AI coding agents** — **Claude Code**, **Antigravity**, **Cursor**, **OpenAI Codex CLI**, **Gemini CLI**, **OpenCode**, **Windsurf**, and **Cline / Roo Code**. It stops destructive commands, blocks secret leaks via Secret/PII DLP and canonical `realpath` symlink checks, catches unproductive retry loops before they burn your token budget, and gives you a live SSE local dashboard over SQLite.
 
@@ -47,8 +47,8 @@ Developers running autonomous coding agents hit three recurring problems:
 - **Declarative Security Rules & Team Policy Inheritance (`hookguard.yaml`):** Block or warn on dangerous shell commands (Unix & Windows) and sensitive file reads/writes using `regex`, `prefix`, and `glob` matchers. Supports `extends:` for inheriting shared team/org base YAML policies (with cycle detection, rule ID overrides, and optional `locked: true` non-overridable team rules), canonical `realpath` + fail-closed `lstat`/`readlink` dangling symlink resolution, `/proc/*/environ` & inline interpreter (`node -e` / `python -c`) env-dump blocking, obfuscated/glob `.env` read protection, git history secret-leak blocking (`git show`/`log`/`diff`/`cat-file` + `-S`/`-G` secret searches with credential-rotation alerts), tamper protection for HookGuard config/hook files, and opt-in `autonomous`, `database-safe`, and `cloud-safe` presets. Allows safe `.env.example` / `.env.sample` / `.env.template` files out of the box and supports `enforce` and `audit` (shadow) modes.
 - **Loop, File Thrashing & Behavioral Token-Misuse Detector:** Automatically blocks repeated consecutive or ping-pong shell commands when no files changed in between, rapid repeated edits to the same file, single-step **Token Spikes** (`token_spike`), and **Zero-Progress Token Burn** (`token_misuse`) — stopping unproductive token waste synchronously in `<50ms` without penalizing heavy productive coding sessions.
 - **Secret / PII DLP Scanner (`secret_dlp`):** Fast (<5ms), zero-dependency scanner on `file_write` content and `shell` arguments catching hardcoded OpenAI/Anthropic `sk-` keys, GitHub `ghp_`/`github_pat_` tokens, AWS `AKIA` keys, Google `AIza` keys, Slack `xox` tokens, PEM private keys, JWT/Bearer tokens, and optional high-entropy secrets — with redacted alerts and configurable allowlists/ignore paths.
-- **Local SQLite Telemetry, Budget Caps & `Allow-Once` Leases:** Persists sessions, tool calls, and alerts in `~/.hookguard/data.db` with exact JSONL transcript usage ingestion, 80% warning / 100% cap thresholds, short-lived single-use `hookguard allow-once` leases (so you never have to weaken `hookguard.yaml` for a one-off command), and fire-and-forget background webhook notifications (Slack, Discord, Telegram, or JSON).
-- **Local Web Dashboard (`hookguard ui`):** Dark-mode React + Tailwind dashboard with live SSE event streaming (`/api/stream`), project/worktree rollups, budget utilization, one-click "+ Block Rule" and "Allow Once (5m)" actions, Markdown/JSON session audit exports, and a live YAML editor with Zod validation.
+- **Local SQLite Telemetry, Budget Caps & `Allow-Once` Leases:** Persists sessions, tool calls, and alerts in `~/.hookguard/data.db` with exact JSONL transcript usage ingestion, 80% warning / 100% cap thresholds, live per-session turn/budget extension (`hookguard session extend`), short-lived single-use `hookguard allow-once` leases (so you never have to weaken `hookguard.yaml` for a one-off command), telemetry pruning (`hookguard prune`), and fire-and-forget background webhook notifications (Slack, Discord, Telegram, or JSON).
+- **Local Web Dashboard (`hookguard ui`):** Dark-mode React + Tailwind dashboard with live SSE event streaming (`/api/stream`), project/worktree rollups, session/alert search & project/agent filters, one-click `+100 Calls` / `+$5 Budget` session extensions, "+ Block Rule" and "Allow Once (5m)" actions, Markdown/JSON session audit exports, and a live YAML editor with Zod validation.
 
 <details>
 <summary><strong>More Dashboard Screenshots (Alerts &amp; Loops, Live YAML Editor)</strong></summary>
@@ -96,6 +96,12 @@ Or run directly with `npx`:
 
 ```bash
 npx hookguard-cli init
+```
+
+HookGuard also ships a native **Claude Plugin** manifest (`.claude-plugin/plugin.json` + `hooks/hooks.json`) and an **Agent Skill** (`skills/hookguard/SKILL.md`):
+
+```bash
+npx skills add hediem/HookGuard
 ```
 
 ### Install & Build from Source
@@ -148,13 +154,16 @@ Make sure `hookguard` is available on your `PATH` (via `npm link` / global insta
 
 | Command | Description |
 | :--- | :--- |
-| `hookguard init` | Generate `hookguard.yaml` and register hooks for supported agents |
+| `hookguard init` | Generate `hookguard.yaml` and register hooks for supported agents (`--global` auto-detects installed agents) |
+| `hookguard uninstall` | Cleanly remove HookGuard hooks from agent configuration files (`--global` / `--remove-config` supported) |
 | `hookguard check` | `PreToolUse` hook handler — reads JSON from `stdin`, evaluates rules/loops/budget, writes JSON decision to `stdout` |
 | `hookguard log` | `PostToolUse` hook handler — correlates execution result/errors and updates session cost in SQLite |
 | `hookguard status` | Print a terminal summary of recent sessions, blocked calls, loops, spend, and latency (`--json` supported) |
 | `hookguard doctor` | Verify Node.js runtime, PATH, agent hook registrations, `hookguard.yaml` validity, SQLite health, and run a synthetic self-test (`--json` supported) |
 | `hookguard test` | Dry-run rules against `--cmd`, `--file` (with `--action read\|write` and canonical `realpath`), or `--replay` recorded SQLite events against current rules |
 | `hookguard allow-once` | Grant a short-lived single-use lease (`--cmd` / `--file`, default `--ttl 300`) so a blocked action can run once without modifying `hookguard.yaml` |
+| `hookguard session extend` | Extend an active or capped session's turn/budget allowance (`--calls 100`, `--budget 5`) without restarting the chat |
+| `hookguard prune` | Delete SQLite telemetry sessions, events, alerts, and expired leases older than `--days` (default `30`) |
 | `hookguard ui` | Launch the local web dashboard at `http://127.0.0.1:4317` |
 
 ### Testing Hooks Manually
@@ -255,7 +264,7 @@ hookguard CLI (bundled ESM hot path, <50ms)
 pnpm typecheck                  # TypeScript strict check (CLI/core)
 pnpm --dir web exec tsc --noEmit # TypeScript strict check (Dashboard UI)
 pnpm build                      # Build CLI bundle + React dashboard
-pnpm test                       # Run all 97 unit, storage, concurrency, server, benchmark & E2E tests
+pnpm test                       # Run all 103 unit, storage, concurrency, server, benchmark & E2E tests
 ```
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for guidelines on adding new agent adapters or rules.

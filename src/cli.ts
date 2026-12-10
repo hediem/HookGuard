@@ -3,8 +3,10 @@ import type { AgentType } from './adapters/types.js';
 import { runAllowOnceCommand } from './commands/allow-once.js';
 import { runCheckCommand } from './commands/check.js';
 import { runDoctorCommand } from './commands/doctor.js';
-import { runInitCommand, type InitTarget } from './commands/init.js';
+import { runInitCommand, runUninstallCommand, type InitTarget } from './commands/init.js';
 import { runLogCommand } from './commands/log.js';
+import { runPruneCommand } from './commands/prune.js';
+import { runSessionExtendCommand } from './commands/session.js';
 import { runStatusCommand } from './commands/status.js';
 import { runTestCommand } from './commands/test.js';
 import { runUiCommand } from './commands/ui.js';
@@ -15,29 +17,36 @@ Usage:
   hookguard <command> [options]
 
 Commands:
-  init      Create hookguard.yaml and install hooks for Claude Code, Antigravity, Cursor & Codex CLI
-  check     Evaluate a PreToolUse hook payload from stdin and output JSON decision
-  log       Record a PostToolUse hook payload from stdin to SQLite
-  status    Display recent sessions, budget usage, blocked commands, and alerts
+  init        Create hookguard.yaml and install hooks for supported AI coding agents
+  uninstall   Cleanly remove HookGuard hooks from agent configuration files
+  check       Evaluate a PreToolUse hook payload from stdin and output JSON decision
+  log         Record a PostToolUse hook payload from stdin to SQLite
+  status      Display recent sessions, budget usage, blocked commands, and alerts
   doctor      Verify runtime, PATH, hook files, config validity, SQLite health, and run a self-test
   test        Dry-run rules against a command/file (--cmd / --file) or replay stored history (--replay)
   allow-once  Grant a short-lived one-time lease to allow a blocked command or file action once
+  session     Manage sessions (e.g., "hookguard session extend [id] --calls 100 --budget 5")
+  prune       Delete telemetry sessions, events, and alerts older than --days (default: 30)
   ui          Launch the local web dashboard (default: http://127.0.0.1:4317)
 
 Options:
   --adapter <name>   Force adapter: claude-code | antigravity | cursor | codex | gemini-cli | opencode | windsurf | cline | generic
-  --agent <name>     Target for init: all | claude-code | antigravity | cursor | codex | gemini-cli | opencode | windsurf | cline (default: all)
+  --agent <name>     Target for init/uninstall: all | claude-code | antigravity | cursor | codex | gemini-cli | opencode | windsurf | cline (default: all)
   --config <path>    Path to hookguard.yaml
   --cmd <command>    Shell command for "hookguard test" or "hookguard allow-once"
   --file <path>      File path for "hookguard test" or "hookguard allow-once"
   --action <type>    File action for --file: read | write (default: read)
   --ttl <seconds>    Lease expiration in seconds for "hookguard allow-once" (default: 300)
+  --calls <number>   Extra tool calls to add for "hookguard session extend" (default: 100)
+  --budget <usd>     Extra USD budget to add for "hookguard session extend"
+  --days <number>    Retention window in days for "hookguard prune" (default: 30)
+  --remove-config    Also delete hookguard.yaml during "hookguard uninstall"
   --replay           Replay recorded SQLite events against current hookguard.yaml
-  --session <id>     Filter session ID for "hookguard test --replay"
+  --session <id>     Filter session ID for "hookguard test --replay" or "session extend"
   --port <number>    Port for "hookguard ui"
   --host <address>   Host for "hookguard ui"
-  --json             JSON output for "hookguard status", "doctor", and "test"
-  --global           Install hooks & config globally for "hookguard init"
+  --json             JSON output for status, doctor, test, allow-once, session, prune, and uninstall
+  --global           Target global hooks & config for "hookguard init" or "hookguard uninstall"
   --force            Overwrite existing hookguard.yaml on "hookguard init"
   -h, --help         Show this help message
   -v, --version      Show version
@@ -90,6 +99,10 @@ async function main(): Promise<void> {
       file: { type: 'string' },
       action: { type: 'string' },
       ttl: { type: 'string' },
+      calls: { type: 'string' },
+      budget: { type: 'string' },
+      days: { type: 'string' },
+      'remove-config': { type: 'boolean', default: false },
       replay: { type: 'boolean', default: false },
       session: { type: 'string' },
       port: { type: 'string' },
@@ -104,7 +117,7 @@ async function main(): Promise<void> {
   });
 
   if (values.version) {
-    process.stdout.write('hookguard 0.4.2\n');
+    process.stdout.write('hookguard 0.4.3\n');
     return;
   }
 
@@ -129,6 +142,14 @@ async function main(): Promise<void> {
         agent: parseInitTarget(typeof values.agent === 'string' ? values.agent : undefined),
         global: Boolean(values.global),
         force: Boolean(values.force),
+      });
+      break;
+    case 'uninstall':
+      await runUninstallCommand({
+        agent: parseInitTarget(typeof values.agent === 'string' ? values.agent : undefined),
+        global: Boolean(values.global),
+        removeConfig: Boolean(values['remove-config']),
+        json: Boolean(values.json),
       });
       break;
     case 'status':
@@ -162,6 +183,34 @@ async function main(): Promise<void> {
         file: typeof values.file === 'string' ? values.file : undefined,
         action: values.action === 'write' ? 'write' : 'read',
         ttlSeconds: typeof values.ttl === 'string' ? Number(values.ttl) : undefined,
+        json: Boolean(values.json),
+      });
+      break;
+    case 'session': {
+      const subcommand = positionals[1] ?? 'extend';
+      if (subcommand !== 'extend') {
+        throw new Error(
+          `Unknown session subcommand "${subcommand}". Expected: hookguard session extend [id]`,
+        );
+      }
+      const sessionId =
+        typeof values.session === 'string'
+          ? values.session
+          : typeof positionals[2] === 'string'
+            ? positionals[2]
+            : undefined;
+      await runSessionExtendCommand({
+        sessionId,
+        addCalls: typeof values.calls === 'string' ? Number(values.calls) : undefined,
+        addBudgetUsd: typeof values.budget === 'string' ? Number(values.budget) : undefined,
+        json: Boolean(values.json),
+      });
+      break;
+    }
+    case 'prune':
+      await runPruneCommand({
+        days: typeof values.days === 'string' ? Number(values.days) : undefined,
+        configPath,
         json: Boolean(values.json),
       });
       break;

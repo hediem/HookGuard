@@ -16,9 +16,24 @@ export type InitTarget =
 
 export interface InitCommandOptions {
   cwd?: string;
+  homeDir?: string;
   agent?: InitTarget;
   force?: boolean;
   global?: boolean;
+}
+
+export interface UninstallCommandOptions {
+  cwd?: string;
+  homeDir?: string;
+  agent?: InitTarget;
+  global?: boolean;
+  removeConfig?: boolean;
+  json?: boolean;
+}
+
+export interface UninstallResult {
+  updatedFiles: string[];
+  removedConfigPath?: string;
 }
 
 export interface InitResult {
@@ -362,11 +377,12 @@ function installClineHooks(hooksPath: string): boolean {
 
 export function initHookGuard(options: InitCommandOptions = {}): InitResult {
   const cwd = options.cwd ?? process.cwd();
+  const home = options.homeDir ?? os.homedir();
   const agent = options.agent ?? 'all';
   const updatedFiles: string[] = [];
 
   const configDir = options.global
-    ? process.env.HOOKGUARD_HOME || path.join(os.homedir(), '.hookguard')
+    ? process.env.HOOKGUARD_HOME || path.join(home, '.hookguard')
     : cwd;
   const configPath = path.join(configDir, 'hookguard.yaml');
 
@@ -380,7 +396,7 @@ export function initHookGuard(options: InitCommandOptions = {}): InitResult {
 
   if (agent === 'all' || agent === 'claude-code') {
     const claudePath = options.global
-      ? path.join(os.homedir(), '.claude', 'settings.json')
+      ? path.join(home, '.claude', 'settings.json')
       : path.join(cwd, '.claude', 'settings.json');
     if (installClaudeCodeHooks(claudePath)) {
       updatedFiles.push(claudePath);
@@ -389,7 +405,7 @@ export function initHookGuard(options: InitCommandOptions = {}): InitResult {
 
   if (agent === 'all' || agent === 'antigravity') {
     const agyPath = options.global
-      ? path.join(os.homedir(), '.gemini', 'config', 'hooks.json')
+      ? path.join(home, '.gemini', 'config', 'hooks.json')
       : path.join(cwd, '.agents', 'hooks.json');
     if (installAntigravityHooks(agyPath)) {
       updatedFiles.push(agyPath);
@@ -398,7 +414,7 @@ export function initHookGuard(options: InitCommandOptions = {}): InitResult {
 
   if (agent === 'all' || agent === 'cursor') {
     const cursorPath = options.global
-      ? path.join(os.homedir(), '.cursor', 'hooks.json')
+      ? path.join(home, '.cursor', 'hooks.json')
       : path.join(cwd, '.cursor', 'hooks.json');
     if (installCursorHooks(cursorPath)) {
       updatedFiles.push(cursorPath);
@@ -406,7 +422,9 @@ export function initHookGuard(options: InitCommandOptions = {}): InitResult {
   }
 
   if (agent === 'all' || agent === 'codex') {
-    const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+    const codexHome = options.homeDir
+      ? path.join(home, '.codex')
+      : process.env.CODEX_HOME || path.join(home, '.codex');
     const codexPath = options.global
       ? path.join(codexHome, 'hooks.json')
       : path.join(cwd, '.codex', 'hooks.json');
@@ -415,43 +433,181 @@ export function initHookGuard(options: InitCommandOptions = {}): InitResult {
     }
   }
 
-  if (agent === 'gemini-cli') {
-    const geminiPath = options.global
-      ? path.join(os.homedir(), '.gemini', 'settings.json')
-      : path.join(cwd, '.gemini', 'settings.json');
+  const geminiPath = options.global
+    ? path.join(home, '.gemini', 'settings.json')
+    : path.join(cwd, '.gemini', 'settings.json');
+  if (
+    agent === 'gemini-cli' ||
+    (agent === 'all' && (fs.existsSync(geminiPath) || (options.global && fs.existsSync(path.join(home, '.gemini')))))
+  ) {
     if (installGeminiCliHooks(geminiPath)) {
       updatedFiles.push(geminiPath);
     }
   }
 
-  if (agent === 'opencode') {
-    const opencodePath = options.global
-      ? path.join(os.homedir(), '.config', 'opencode', 'hooks.json')
-      : path.join(cwd, '.opencode', 'hooks.json');
+  const opencodePath = options.global
+    ? path.join(home, '.config', 'opencode', 'hooks.json')
+    : path.join(cwd, '.opencode', 'hooks.json');
+  if (agent === 'opencode' || (agent === 'all' && fs.existsSync(path.dirname(opencodePath)))) {
     if (installOpencodeHooks(opencodePath)) {
       updatedFiles.push(opencodePath);
     }
   }
 
-  if (agent === 'windsurf') {
-    const windsurfPath = options.global
-      ? path.join(os.homedir(), '.codeium', 'windsurf', 'hooks.json')
-      : path.join(cwd, '.windsurf', 'hooks.json');
+  const windsurfPath = options.global
+    ? path.join(home, '.codeium', 'windsurf', 'hooks.json')
+    : path.join(cwd, '.windsurf', 'hooks.json');
+  if (agent === 'windsurf' || (agent === 'all' && fs.existsSync(path.dirname(windsurfPath)))) {
     if (installWindsurfHooks(windsurfPath)) {
       updatedFiles.push(windsurfPath);
     }
   }
 
-  if (agent === 'cline') {
-    const clinePath = options.global
-      ? path.join(os.homedir(), '.cline', 'hooks.json')
-      : path.join(cwd, '.clinerules', 'hooks', 'hooks.json');
+  const clinePath = options.global
+    ? path.join(home, '.cline', 'hooks.json')
+    : path.join(cwd, '.clinerules', 'hooks', 'hooks.json');
+  if (agent === 'cline' || (agent === 'all' && fs.existsSync(path.dirname(clinePath)))) {
     if (installClineHooks(clinePath)) {
       updatedFiles.push(clinePath);
     }
   }
 
   return { configPath, configCreated, updatedFiles };
+}
+
+function stripHookGuardEntries(list: unknown): { next: unknown[]; removed: boolean } {
+  if (!Array.isArray(list)) return { next: [], removed: false };
+  const next = list.filter((entry) => !JSON.stringify(entry).includes('hookguard '));
+  return { next, removed: next.length !== list.length };
+}
+
+function cleanAgentHooksJson(filePath: string, isAntigravity = false): boolean {
+  if (!fs.existsSync(filePath)) return false;
+  const doc = readJsonOrEmpty(filePath);
+  let changed = false;
+
+  if (isAntigravity) {
+    if (doc.hookguard && JSON.stringify(doc.hookguard).includes('hookguard ')) {
+      delete doc.hookguard;
+      changed = true;
+    }
+  } else if (typeof doc.hooks === 'object' && doc.hooks !== null && !Array.isArray(doc.hooks)) {
+    const hooks = doc.hooks as Record<string, unknown>;
+    for (const key of Object.keys(hooks)) {
+      const { next, removed } = stripHookGuardEntries(hooks[key]);
+      if (removed) {
+        if (next.length > 0) {
+          hooks[key] = next;
+        } else {
+          delete hooks[key];
+        }
+        changed = true;
+      }
+    }
+    if (changed && Object.keys(hooks).length === 0) {
+      delete doc.hooks;
+    }
+  }
+
+  if (changed) {
+    writeJsonPretty(filePath, doc);
+  }
+  return changed;
+}
+
+export function uninstallHookGuard(options: UninstallCommandOptions = {}): UninstallResult {
+  const cwd = options.cwd ?? process.cwd();
+  const home = options.homeDir ?? os.homedir();
+  const agent = options.agent ?? 'all';
+  const codexHome = options.homeDir
+    ? path.join(home, '.codex')
+    : process.env.CODEX_HOME || path.join(home, '.codex');
+
+  const targets: Array<{ id: Exclude<InitTarget, 'all'>; path: string; antigravity?: boolean }> = [
+    {
+      id: 'claude-code',
+      path: options.global ? path.join(home, '.claude', 'settings.json') : path.join(cwd, '.claude', 'settings.json'),
+    },
+    {
+      id: 'antigravity',
+      path: options.global ? path.join(home, '.gemini', 'config', 'hooks.json') : path.join(cwd, '.agents', 'hooks.json'),
+      antigravity: true,
+    },
+    {
+      id: 'cursor',
+      path: options.global ? path.join(home, '.cursor', 'hooks.json') : path.join(cwd, '.cursor', 'hooks.json'),
+    },
+    {
+      id: 'codex',
+      path: options.global ? path.join(codexHome, 'hooks.json') : path.join(cwd, '.codex', 'hooks.json'),
+    },
+    {
+      id: 'gemini-cli',
+      path: options.global ? path.join(home, '.gemini', 'settings.json') : path.join(cwd, '.gemini', 'settings.json'),
+    },
+    {
+      id: 'opencode',
+      path: options.global
+        ? path.join(home, '.config', 'opencode', 'hooks.json')
+        : path.join(cwd, '.opencode', 'hooks.json'),
+    },
+    {
+      id: 'windsurf',
+      path: options.global
+        ? path.join(home, '.codeium', 'windsurf', 'hooks.json')
+        : path.join(cwd, '.windsurf', 'hooks.json'),
+    },
+    {
+      id: 'cline',
+      path: options.global
+        ? path.join(home, '.cline', 'hooks.json')
+        : path.join(cwd, '.clinerules', 'hooks', 'hooks.json'),
+    },
+  ];
+
+  const updatedFiles: string[] = [];
+  for (const target of targets) {
+    if (agent === 'all' || agent === target.id) {
+      if (cleanAgentHooksJson(target.path, Boolean(target.antigravity))) {
+        updatedFiles.push(target.path);
+      }
+    }
+  }
+
+  let removedConfigPath: string | undefined;
+  if (options.removeConfig) {
+    const configDir = options.global
+      ? process.env.HOOKGUARD_HOME || path.join(home, '.hookguard')
+      : cwd;
+    const configPath = path.join(configDir, 'hookguard.yaml');
+    if (fs.existsSync(configPath)) {
+      fs.unlinkSync(configPath);
+      removedConfigPath = configPath;
+    }
+  }
+
+  return { updatedFiles, removedConfigPath };
+}
+
+export async function runUninstallCommand(options: UninstallCommandOptions = {}): Promise<void> {
+  const result = uninstallHookGuard(options);
+  if (options.json) {
+    process.stdout.write(`${JSON.stringify({ ok: true, ...result }, null, 2)}\n`);
+    return;
+  }
+
+  if (result.updatedFiles.length === 0 && !result.removedConfigPath) {
+    process.stdout.write('No HookGuard registrations found to remove.\n');
+    return;
+  }
+
+  process.stdout.write('HookGuard uninstalled cleanly:\n');
+  for (const file of result.updatedFiles) {
+    process.stdout.write(`  - Removed hooks from: ${file}\n`);
+  }
+  if (result.removedConfigPath) {
+    process.stdout.write(`  - Deleted config: ${result.removedConfigPath}\n`);
+  }
 }
 
 export async function runInitCommand(options: InitCommandOptions = {}): Promise<void> {

@@ -237,17 +237,24 @@ export function classifyToolAction(toolName: string, args: Record<string, unknow
     };
   }
 
-  // File read / search tools
+  // File read / search tools (exclude browser/webview UI tools whose name contains "view")
+  const isBrowserUiTool =
+    lower.includes('webview') ||
+    lower.includes('browser') ||
+    lower.includes('playwright') ||
+    lower.includes('devtools');
+
   if (
-    lower === 'read' ||
-    lower === 'read_file' ||
-    lower === 'view_file' ||
-    lower === 'grep' ||
-    lower === 'glob' ||
-    lower === 'find_by_name' ||
-    lower === 'grep_search' ||
-    lower.includes('read') ||
-    lower.includes('view')
+    !isBrowserUiTool &&
+    (lower === 'read' ||
+      lower === 'read_file' ||
+      lower === 'view_file' ||
+      lower === 'grep' ||
+      lower === 'glob' ||
+      lower === 'find_by_name' ||
+      lower === 'grep_search' ||
+      lower.includes('read') ||
+      lower.includes('view'))
   ) {
     const filePath =
       pickString(args, [

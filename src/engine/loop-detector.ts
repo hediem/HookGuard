@@ -10,6 +10,7 @@ export interface HistoricalToolEvent {
   createdAt: number;
   toolName?: string;
   decision?: Decision;
+  matchedRuleId?: string | null;
 }
 
 export interface LoopCheckResult {

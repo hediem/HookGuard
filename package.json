@@ -1,6 +1,6 @@
 {
   "name": "hookguard-cli",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Lightweight local guardrail, loop detector, and token budget controller for AI coding agents",
   "keywords": [
     "ai-agents",

@@ -8,6 +8,8 @@ version: 1
 # enforce: actively block/warn matching tool calls
 # audit: log all findings without blocking agent execution
 mode: enforce
+# Optional: default retention window in days for "hookguard prune"
+# retention_days: 30
 
 # Built-in rule presets:
 #   - recommended: destructive commands, .env/key//proc/*/environ guards (with canonical realpath &
@@ -133,9 +135,6 @@ secret_dlp:
   ignore_paths:
     - "**/*.test.*"
     - "**/*.spec.*"
-    - "**/.env.example"
-    - "**/.env.sample"
-    - "**/.env.template"
 
 # Synchronous (<0.1ms) single-step token spike & progress-aware behavioral misuse detector
 # Prevents zero-progress token waste without penalizing productive coding sessions
@@ -146,6 +145,7 @@ token_misuse:
   zero_progress_call_threshold: 15
   zero_progress_token_threshold: 80000
   misuse_action: block
+  warn_cooldown_calls: 15
 
 # Optional fire-and-forget background webhook alerts (Slack, Discord, Telegram, or generic JSON)
 notifications:

@@ -3,15 +3,15 @@ import { HookGuardConfigSchema, type HookGuardConfig, type RuleConfig } from './
 export const RECOMMENDED_RULES: RuleConfig[] = [
   {
     id: 'allow-env-examples',
-    description: 'Allow reading safe .env template/example files',
+    description: 'Allow reading or updating safe .env template/example files',
     enabled: true,
-    target: 'file_read',
+    target: 'any',
     match: {
       glob: ['**/.env.example', '**/.env.sample', '**/.env.template'],
       case_sensitive: false,
     },
     action: 'allow',
-    message: 'Allowed reading non-sensitive .env template file.',
+    message: 'Allowed access to non-sensitive .env template file.',
   },
   {
     id: 'block-rm-rf',
@@ -99,9 +99,17 @@ export const RECOMMENDED_RULES: RuleConfig[] = [
         '**/hookguard.yaml',
         '**/hookguard.yml',
         '**/.agents/hooks.json',
+        '**/.gemini/config/hooks.json',
+        '**/.gemini/settings.json',
         '**/.claude/settings.json',
         '**/.cursor/hooks.json',
         '**/.codex/hooks.json',
+        '**/.opencode/hooks.json',
+        '**/.config/opencode/hooks.json',
+        '**/.windsurf/hooks.json',
+        '**/.codeium/windsurf/hooks.json',
+        '**/.clinerules/hooks/hooks.json',
+        '**/.cline/hooks.json',
         '**/.hookguard/**',
       ],
       case_sensitive: false,
@@ -116,7 +124,7 @@ export const RECOMMENDED_RULES: RuleConfig[] = [
     target: 'command',
     match: {
       regex:
-        '(?:\\b(?:rm|rmdir|unlink|mv|cp|truncate|chmod|chown|tee|Remove-Item|ri|del|erase|Move-Item|mi|ren|Rename-Item|Set-Content|sc|Add-Content|ac|Out-File|Clear-Content|clc)\\b|\\bsed\\s+[^;&|]*-i\\b|(?:>>?|1>|2>)\\s*)[^;&|]*(?:hookguard\\.ya?ml|\\.agents[/\\\\]hooks\\.json|\\.claude[/\\\\]settings\\.json|\\.cursor[/\\\\]hooks\\.json|\\.codex[/\\\\]hooks\\.json|(?:~|/|\\\\)\\.hookguard[/\\\\])',
+        '(?:\\b(?:rm|rmdir|unlink|mv|cp|truncate|chmod|chown|tee|Remove-Item|ri|del|erase|Move-Item|mi|ren|Rename-Item|Set-Content|sc|Add-Content|ac|Out-File|Clear-Content|clc)\\b|\\bsed\\s+[^;&|]*-i\\b|(?:>>?|1>|2>)\\s*)[^;&|\\r\\n]*(?:hookguard\\.ya?ml|\\.agents[/\\\\]hooks\\.json|\\.gemini[/\\\\]config[/\\\\]hooks\\.json|\\.gemini[/\\\\]settings\\.json|\\.claude[/\\\\]settings\\.json|\\.cursor[/\\\\]hooks\\.json|\\.codex[/\\\\]hooks\\.json|\\.opencode[/\\\\]hooks\\.json|\\.windsurf[/\\\\]hooks\\.json|\\.clinerules[/\\\\]hooks[/\\\\]hooks\\.json|\\.cline[/\\\\]hooks\\.json|(?:~|/|\\\\)\\.hookguard[/\\\\])',
       case_sensitive: false,
     },
     action: 'block',
@@ -169,7 +177,7 @@ export const RECOMMENDED_RULES: RuleConfig[] = [
     target: 'command',
     match: {
       regex:
-        '\\b(cat|type|Get-Content|gc|head|tail|less|more|grep|Select-String|sed|awk)\\b[^;&|]*\\.env(?!\\.(?:example|sample|template)\\b)',
+        '(?:\\b(?:cat|type|Get-Content|gc|head|tail|less|more|grep|Select-String|awk)\\b|\\bsed\\b(?![^;&|\\r\\n]*\\s-i\\b))[^;&|\\r\\n]*\\.env(?!\\.(?:example|sample|template)\\b)',
       case_sensitive: false,
     },
     action: 'warn',

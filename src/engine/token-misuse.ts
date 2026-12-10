@@ -76,6 +76,7 @@ export function evaluateTokenMisuse(
     !isBookkeepingOrMetaTool(event.toolName, event.actionType, event.target)
   ) {
     let callsSinceCodeWrite = 0;
+    let callsSinceLastWarn: number | null = null;
     for (const prev of recentEvents) {
       if (prev.decision === 'block') {
         continue;
@@ -86,6 +87,9 @@ export function evaluateTokenMisuse(
       if (isProductiveCodeWrite(prev.actionType, prev.target)) {
         break;
       }
+      if (callsSinceLastWarn === null && prev.matchedRuleId === 'token-zero-progress-burn') {
+        callsSinceLastWarn = callsSinceCodeWrite;
+      }
       callsSinceCodeWrite += 1;
     }
 
@@ -95,7 +99,14 @@ export function evaluateTokenMisuse(
       estimate.cachedInputTokens +
       estimate.outputTokens;
 
+    const cooldown = Math.max(1, config.warn_cooldown_calls ?? 15);
+    const withinWarnCooldown =
+      config.misuse_action === 'warn' &&
+      callsSinceLastWarn !== null &&
+      callsSinceLastWarn < cooldown;
+
     if (
+      !withinWarnCooldown &&
       callsSinceCodeWrite >= config.zero_progress_call_threshold &&
       projectedTotalTokens >= config.zero_progress_token_threshold
     ) {

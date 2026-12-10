@@ -35,6 +35,8 @@ export interface SessionRecord {
   estimated_output_tokens: number;
   estimated_cost_usd: number;
   budget_limit_usd: number;
+  extra_calls?: number;
+  extra_budget_usd?: number;
   started_at: number;
   updated_at: number;
 }
@@ -184,4 +186,13 @@ export const api = {
     ),
   getSessionExportUrl: (sessionId: string, format: 'md' | 'json') =>
     `/api/sessions/${encodeURIComponent(sessionId)}/export?format=${format}`,
+  extendSession: (sessionId: string, payload: { addCalls?: number; addBudgetUsd?: number }) =>
+    fetchJson<{ ok: boolean; session: SessionRecord }>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/extend`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    ),
 };

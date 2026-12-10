@@ -250,6 +250,8 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
               overview.loopAlerts,
               alerts[0]?.id ?? 0,
               sessions[0]?.updated_at ?? 0,
+              sessions[0]?.extra_calls ?? 0,
+              sessions[0]?.budget_limit_usd ?? 0,
               configPath ?? 'default',
               configMtimeMs,
               config.mode,
@@ -343,6 +345,27 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
           if (pathname === '/api/projects' && req.method === 'GET') {
             const limit = Number(url.searchParams.get('limit') ?? '20');
             sendJson(res, 200, { projects: repo.listProjectRollups(limit) });
+            return;
+          }
+
+          const extendMatch = /^\/api\/sessions\/([^/]+)\/extend$/.exec(pathname);
+          if (extendMatch && req.method === 'POST') {
+            const sessionId = decodeURIComponent(extendMatch[1]);
+            const body = await readJsonBody(req);
+            const addCalls = typeof body.addCalls === 'number' ? Math.max(0, Math.trunc(body.addCalls)) : 0;
+            const addBudgetUsd = typeof body.addBudgetUsd === 'number' ? Math.max(0, Number(body.addBudgetUsd)) : 0;
+
+            if (addCalls === 0 && addBudgetUsd === 0) {
+              sendJson(res, 400, { error: 'Specify positive addCalls and/or addBudgetUsd.' });
+              return;
+            }
+
+            const updated = repo.extendSession({ sessionId, addCalls, addBudgetUsd });
+            if (!updated) {
+              sendJson(res, 404, { error: `Session "${sessionId}" not found.` });
+              return;
+            }
+            sendJson(res, 200, { ok: true, session: updated });
             return;
           }
 

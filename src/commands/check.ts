@@ -50,7 +50,8 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
     if (!event.sessionTitle && event.transcriptPath && !session?.title) {
       event.sessionTitle = parseSessionTitleFromJsonl(event.transcriptPath);
     }
-    const recentEvents = repo.getRecentEvents(event.sessionId, 100);
+    const recentLimit = Math.max(100, (config.token_misuse.warn_cooldown_calls ?? 15) + 30);
+    const recentEvents = repo.getRecentEvents(event.sessionId, recentLimit);
 
     const activeInFlightCommands =
       config.concurrency_guard.enabled && event.actionType === 'shell'
@@ -60,9 +61,25 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
           )
         : [];
 
+    const extraCalls = session?.extra_calls ?? 0;
+    const extraBudgetUsd = session?.extra_budget_usd ?? 0;
+    const effectiveConfig =
+      extraCalls > 0 || extraBudgetUsd > 0
+        ? {
+            ...config,
+            budget: {
+              ...config.budget,
+              session_limit_usd: config.budget.session_limit_usd + extraBudgetUsd,
+              max_calls_per_session: config.budget.max_calls_per_session
+                ? config.budget.max_calls_per_session + extraCalls
+                : undefined,
+            },
+          }
+        : config;
+
     const sessionTurnAlreadyWarned =
-      config.budget.max_calls_per_session && session
-        ? repo.hasAlertType(event.sessionId, 'turn_limit_warn')
+      effectiveConfig.budget.max_calls_per_session && session
+        ? repo.hasAlertType(event.sessionId, 'turn_limit_warn') && extraCalls === 0
         : false;
 
     const sessionTotalTokens = session
@@ -71,7 +88,7 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
         session.estimated_output_tokens
       : 0;
 
-    let result = evaluateHookEvent(event, config, {
+    let result = evaluateHookEvent(event, effectiveConfig, {
       recentEvents,
       sessionSpentUsd: session?.estimated_cost_usd ?? 0,
       sessionAlreadyWarned:
@@ -104,7 +121,7 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
       event,
       result,
       normalizedHash,
-      config.budget.session_limit_usd,
+      effectiveConfig.budget.session_limit_usd,
       latencyMs,
     );
 

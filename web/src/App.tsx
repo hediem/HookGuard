@@ -5,13 +5,15 @@ import {
   FileCode2,
   Gauge,
   LayoutDashboard,
+  PlusCircle,
   RefreshCw,
   Repeat,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Terminal,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   api,
   getProjectBadgeName,
@@ -84,6 +86,10 @@ export const App: React.FC = () => {
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [sessionEvents, setSessionEvents] = useState<ToolEventRecord[]>([]);
   const [alertFilter, setAlertFilter] = useState<string>('all');
+  const [sessionSearch, setSessionSearch] = useState<string>('');
+  const [projectFilter, setProjectFilter] = useState<string>('all');
+  const [agentFilter, setAgentFilter] = useState<string>('all');
+  const [alertSearch, setAlertSearch] = useState<string>('');
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [sseConnected, setSseConnected] = useState(false);
   const [ruleToast, setRuleToast] = useState<string | null>(null);
@@ -194,6 +200,26 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const handleExtendSession = useCallback(
+    async (sessionId: string, payload: { addCalls?: number; addBudgetUsd?: number }) => {
+      try {
+        const res = await api.extendSession(sessionId, payload);
+        setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
+        const parts: string[] = [];
+        if (payload.addCalls) parts.push(`+${payload.addCalls} calls`);
+        if (payload.addBudgetUsd) parts.push(`+$${payload.addBudgetUsd.toFixed(2)}`);
+        setRuleToast(`Extended session #${getShortSessionId(sessionId)} (${parts.join(', ')})`);
+        setTimeout(() => setRuleToast(null), 4000);
+      } catch (err) {
+        setRuleToast(
+          `Failed to extend session: ${err instanceof Error ? err.message : 'Unknown error'}`,
+        );
+        setTimeout(() => setRuleToast(null), 4000);
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     if (!selectedSessionId) {
       setSessionEvents([]);
@@ -204,8 +230,67 @@ export const App: React.FC = () => {
     });
   }, [selectedSessionId, sessions]);
 
-  const filteredAlerts =
-    alertFilter === 'all' ? alerts : alerts.filter((a) => a.type === alertFilter);
+  const sessionMap = useMemo(() => {
+    const m = new Map<string, SessionRecord>();
+    for (const s of sessions) m.set(s.id, s);
+    return m;
+  }, [sessions]);
+
+  const distinctProjects = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of sessions) {
+      const badge = getProjectBadgeName(s.workspace_path);
+      if (badge) set.add(badge);
+    }
+    return Array.from(set).sort();
+  }, [sessions]);
+
+  const distinctAgents = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of sessions) {
+      if (s.agent) set.add(s.agent);
+    }
+    return Array.from(set).sort();
+  }, [sessions]);
+
+  const filteredSessions = useMemo(() => {
+    const q = sessionSearch.trim().toLowerCase();
+    return sessions.filter((s) => {
+      const proj = getProjectBadgeName(s.workspace_path);
+      if (projectFilter !== 'all' && proj !== projectFilter) return false;
+      if (agentFilter !== 'all' && s.agent !== agentFilter) return false;
+      if (!q) return true;
+      return (
+        s.id.toLowerCase().includes(q) ||
+        (s.title ?? '').toLowerCase().includes(q) ||
+        s.workspace_path.toLowerCase().includes(q) ||
+        proj.toLowerCase().includes(q) ||
+        s.agent.toLowerCase().includes(q)
+      );
+    });
+  }, [sessions, sessionSearch, projectFilter, agentFilter]);
+
+  const filteredAlerts = useMemo(() => {
+    const q = alertSearch.trim().toLowerCase();
+    return alerts.filter((a) => {
+      if (alertFilter !== 'all' && a.type !== alertFilter) return false;
+      const sess = sessionMap.get(a.session_id);
+      if (projectFilter !== 'all' && sess && getProjectBadgeName(sess.workspace_path) !== projectFilter) {
+        return false;
+      }
+      if (agentFilter !== 'all' && sess && sess.agent !== agentFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        a.message.toLowerCase().includes(q) ||
+        a.title.toLowerCase().includes(q) ||
+        (a.rule_id ?? '').toLowerCase().includes(q) ||
+        a.session_id.toLowerCase().includes(q) ||
+        (sess?.title ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [alerts, alertFilter, alertSearch, projectFilter, agentFilter, sessionMap]);
 
   const navItems: Array<{ id: Tab; label: string; icon: React.ReactNode }> = [
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
@@ -476,6 +561,45 @@ export const App: React.FC = () => {
 
           {tab === 'sessions' && (
             <div className="space-y-6">
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="relative flex-1 min-w-[220px]">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-zinc-500" />
+                  <input
+                    type="text"
+                    value={sessionSearch}
+                    onChange={(e) => setSessionSearch(e.target.value)}
+                    placeholder="Search session title, ID, or workspace..."
+                    className="w-full rounded-lg border border-border bg-surface pl-8 pr-3 py-1.5 text-xs text-zinc-200 placeholder-zinc-500 focus:border-indigo-500/50 focus:outline-none"
+                  />
+                </div>
+                <select
+                  value={projectFilter}
+                  onChange={(e) => setProjectFilter(e.target.value)}
+                  aria-label="Filter by project"
+                  className="rounded-lg border border-border bg-surface px-3 py-1.5 text-xs text-zinc-300 focus:border-indigo-500/50 focus:outline-none"
+                >
+                  <option value="all">All Projects</option>
+                  {distinctProjects.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={agentFilter}
+                  onChange={(e) => setAgentFilter(e.target.value)}
+                  aria-label="Filter by agent"
+                  className="rounded-lg border border-border bg-surface px-3 py-1.5 text-xs text-zinc-300 focus:border-indigo-500/50 focus:outline-none"
+                >
+                  <option value="all">All Agents</option>
+                  {distinctAgents.map((a) => (
+                    <option key={a} value={a}>
+                      {a}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div className="rounded-xl border border-border bg-surface overflow-hidden">
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-border bg-elevated/60 text-zinc-400">
@@ -490,14 +614,14 @@ export const App: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {sessions.length === 0 ? (
+                    {filteredSessions.length === 0 ? (
                       <tr>
                         <td colSpan={7} className="px-4 py-10 text-center text-zinc-500">
-                          No sessions recorded yet.
+                          No matching sessions found.
                         </td>
                       </tr>
                     ) : (
-                      sessions.map((s) => {
+                      filteredSessions.map((s) => {
                         const displayTitle = getSessionDisplayTitle(s);
                         const projectBadge = getProjectBadgeName(s.workspace_path);
                         const tooltip = getSessionTooltip(s);
@@ -540,7 +664,19 @@ export const App: React.FC = () => {
                                 </span>
                               </div>
                             </td>
-                            <td className="px-4 py-3 font-mono text-zinc-300">{s.total_calls}</td>
+                            <td className="px-4 py-3 font-mono text-zinc-300">
+                              <span>{s.total_calls}</span>
+                              {(s.extra_calls ?? 0) > 0 && (
+                                <span className="ml-1 text-[10px] text-emerald-400">
+                                  (+{s.extra_calls})
+                                </span>
+                              )}
+                              {s.status === 'budget_exceeded' && (
+                                <span className="ml-1.5 rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-300 border border-rose-500/30">
+                                  CAPPED
+                                </span>
+                              )}
+                            </td>
                             <td className="px-4 py-3 font-mono text-rose-300">{s.blocked_calls}</td>
                             <td className="px-4 py-3 font-mono text-amber-300">{s.loop_alerts}</td>
                             <td className="px-4 py-3 font-mono text-zinc-200">
@@ -574,7 +710,23 @@ export const App: React.FC = () => {
                           </span>
                         )}
                       </h3>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        onClick={() => handleExtendSession(selectedSessionId, { addCalls: 100 })}
+                        className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20"
+                        title="Add 100 extra tool calls to this session's turn limit"
+                      >
+                        <PlusCircle className="h-3 w-3" />
+                        +100 Calls
+                      </button>
+                      <button
+                        onClick={() => handleExtendSession(selectedSessionId, { addBudgetUsd: 5 })}
+                        className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20"
+                        title="Add $5.00 extra budget allowance to this session"
+                      >
+                        <PlusCircle className="h-3 w-3" />
+                        +$5 Budget
+                      </button>
                       <a
                         href={api.getSessionExportUrl(selectedSessionId, 'md')}
                         download
@@ -654,6 +806,44 @@ export const App: React.FC = () => {
 
           {tab === 'alerts' && (
             <div className="space-y-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="relative flex-1 min-w-[220px]">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-zinc-500" />
+                  <input
+                    type="text"
+                    value={alertSearch}
+                    onChange={(e) => setAlertSearch(e.target.value)}
+                    placeholder="Search alert message, rule ID, or session..."
+                    className="w-full rounded-lg border border-border bg-surface pl-8 pr-3 py-1.5 text-xs text-zinc-200 placeholder-zinc-500 focus:border-indigo-500/50 focus:outline-none"
+                  />
+                </div>
+                <select
+                  value={projectFilter}
+                  onChange={(e) => setProjectFilter(e.target.value)}
+                  aria-label="Filter alerts by project"
+                  className="rounded-lg border border-border bg-surface px-3 py-1.5 text-xs text-zinc-300 focus:border-indigo-500/50 focus:outline-none"
+                >
+                  <option value="all">All Projects</option>
+                  {distinctProjects.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={agentFilter}
+                  onChange={(e) => setAgentFilter(e.target.value)}
+                  aria-label="Filter alerts by agent"
+                  className="rounded-lg border border-border bg-surface px-3 py-1.5 text-xs text-zinc-300 focus:border-indigo-500/50 focus:outline-none"
+                >
+                  <option value="all">All Agents</option>
+                  {distinctAgents.map((a) => (
+                    <option key={a} value={a}>
+                      {a}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <div className="flex flex-wrap items-center gap-2">
                 {[
                   'all',

@@ -1,0 +1,20 @@
+{
+  "name": "hookguard",
+  "version": "0.4.3",
+  "description": "Sub-50ms local PreToolUse/PostToolUse guardrail, Secret DLP, loop & token-misuse detector, and SQLite SSE dashboard for AI coding agents",
+  "author": {
+    "name": "Hedieh Moshtaghi",
+    "url": "https://github.com/hediem"
+  },
+  "homepage": "https://github.com/hediem/HookGuard",
+  "repository": "https://github.com/hediem/HookGuard",
+  "license": "MIT",
+  "keywords": [
+    "guardrails",
+    "hooks",
+    "security",
+    "dlp",
+    "loop-detection",
+    "token-budget"
+  ]
+}
