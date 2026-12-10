@@ -154,6 +154,18 @@ function buildRuleFromEvent(body: Record<string, unknown>): RuleConfig {
     };
   }
 
+  if (actionType === 'mcp') {
+    return {
+      id,
+      description: `Block MCP tool "${target}"`,
+      enabled: true,
+      target: 'mcp',
+      match: { glob: target, case_sensitive: false },
+      action: 'block',
+      message,
+    };
+  }
+
   return {
     id,
     description: `Block shell command prefix "${target.slice(0, 60)}"`,
@@ -418,7 +430,10 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
             const body = await readJsonBody(req);
             const rawAction = typeof body.actionType === 'string' ? body.actionType : 'shell';
             const actionType =
-              rawAction === 'file_read' || rawAction === 'file_write' || rawAction === 'other'
+              rawAction === 'file_read' ||
+              rawAction === 'file_write' ||
+              rawAction === 'mcp' ||
+              rawAction === 'other'
                 ? rawAction
                 : 'shell';
             const target = typeof body.target === 'string' ? body.target.trim() : '';

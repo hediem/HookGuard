@@ -1,5 +1,8 @@
 import {
   extractPayloadSessionTitle,
+  extractToolOutputPreview,
+  pickString,
+  serializeBounded,
   type ActionType,
   type EvaluationResult,
   type HookAdapter,
@@ -19,7 +22,7 @@ const CURSOR_EVENTS = new Set([
 function inferCursorAction(
   eventName: string,
   payload: Record<string, unknown>,
-): { actionType: ActionType; toolName: string; target: string } {
+): { actionType: ActionType; toolName: string; target: string; contentPreview?: string } {
   if (eventName === 'beforeShellExecution' || eventName === 'afterShellExecution') {
     const cmd = typeof payload.command === 'string' ? payload.command.trim() : '';
     return { actionType: 'shell', toolName: 'shell', target: cmd };
@@ -39,6 +42,18 @@ function inferCursorAction(
       (typeof payload.path === 'string' && payload.path) ||
       '';
     return { actionType: 'file_write', toolName: 'edit_file', target: filePath.trim() };
+  }
+
+  if (eventName === 'beforeMCPExecution' || eventName === 'afterMCPExecution') {
+    const server = pickString(payload, ['server_name', 'serverName', 'server']) ?? 'mcp';
+    const mcpTool = pickString(payload, ['tool_name', 'toolName', 'tool']) ?? 'mcp_tool';
+    const mcpArgs = payload.tool_input ?? payload.parameters ?? payload.arguments;
+    return {
+      actionType: 'mcp',
+      toolName: `${server}/${mcpTool}`,
+      target: `${server}/${mcpTool}`,
+      contentPreview: serializeBounded(mcpArgs),
+    };
   }
 
   const toolName =
@@ -79,7 +94,7 @@ export const cursorAdapter: HookAdapter = {
         ? payload.generation_id
         : undefined;
 
-    const { actionType, toolName, target } = inferCursorAction(eventName, payload);
+    const { actionType, toolName, target, contentPreview } = inferCursorAction(eventName, payload);
 
     const workspaceRoots = Array.isArray(payload.workspace_roots) ? payload.workspace_roots : [];
     const cwd =
@@ -123,6 +138,8 @@ export const cursorAdapter: HookAdapter = {
       toolName,
       actionType,
       target,
+      contentPreview,
+      outputPreview: extractToolOutputPreview(payload),
       transcriptPath,
       cwd,
       modelName,

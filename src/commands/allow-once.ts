@@ -5,6 +5,7 @@ import { type AllowOnceGrantRecord, HookGuardRepository } from '../storage/repos
 export interface AllowOnceCommandOptions {
   cmd?: string;
   file?: string;
+  mcp?: string;
   action?: 'read' | 'write';
   ttlSeconds?: number;
   dbPath?: string;
@@ -13,14 +14,17 @@ export interface AllowOnceCommandOptions {
 
 export function createAllowOnceLease(options: AllowOnceCommandOptions): AllowOnceGrantRecord {
   const isCommand = Boolean(options.cmd);
+  const isMcp = Boolean(options.mcp);
   const actionType: ActionType = isCommand
     ? 'shell'
-    : options.action === 'write'
-      ? 'file_write'
-      : 'file_read';
-  const target = (options.cmd ?? options.file ?? '').trim();
+    : isMcp
+      ? 'mcp'
+      : options.action === 'write'
+        ? 'file_write'
+        : 'file_read';
+  const target = (options.cmd ?? options.mcp ?? options.file ?? '').trim();
   if (!target) {
-    throw new Error('Either --cmd "<command>" or --file "<path>" is required.');
+    throw new Error('Specify --cmd "<command>", --file "<path>", or --mcp "<server/tool>".');
   }
 
   const db = openDatabase(options.dbPath);
@@ -37,9 +41,9 @@ export function createAllowOnceLease(options: AllowOnceCommandOptions): AllowOnc
 }
 
 export async function runAllowOnceCommand(options: AllowOnceCommandOptions = {}): Promise<void> {
-  if (!options.cmd && !options.file) {
+  if (!options.cmd && !options.file && !options.mcp) {
     process.stderr.write(
-      'Usage: hookguard allow-once --cmd "<command>" | --file "<path>" [--action read|write] [--ttl <seconds>]\n',
+      'Usage: hookguard allow-once --cmd "<command>" | --file "<path>" [--action read|write] | --mcp "<server/tool>" [--ttl <seconds>]\n',
     );
     process.exitCode = 1;
     return;

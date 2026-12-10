@@ -1,6 +1,7 @@
 import {
   classifyToolAction,
   extractPayloadSessionTitle,
+  extractToolOutputPreview,
   type EvaluationResult,
   type HookAdapter,
   type HookPhase,
@@ -111,6 +112,7 @@ export const codexAdapter: HookAdapter = {
       actionType,
       target,
       contentPreview,
+      outputPreview: extractToolOutputPreview(payload),
       transcriptPath,
       cwd,
       modelName,

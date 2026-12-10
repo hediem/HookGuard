@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS allow_once_grants (
 );
 
 CREATE INDEX IF NOT EXISTS idx_tool_events_session_time ON tool_events(session_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tool_events_created ON tool_events(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tool_events_call_id ON tool_events(session_id, tool_call_id);
 CREATE INDEX IF NOT EXISTS idx_tool_events_hash ON tool_events(session_id, normalized_hash, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tool_events_inflight ON tool_events(phase, action_type, completed_at, created_at DESC);

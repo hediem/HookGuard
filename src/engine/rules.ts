@@ -228,6 +228,7 @@ function targetMatchesAction(ruleTarget: RuleTarget, actionType: ActionType): bo
   if (ruleTarget === 'command') return actionType === 'shell';
   if (ruleTarget === 'file_read') return actionType === 'file_read';
   if (ruleTarget === 'file_write') return actionType === 'file_write';
+  if (ruleTarget === 'mcp') return actionType === 'mcp';
   return false;
 }
 
@@ -267,6 +268,18 @@ function matchesSingleTarget(targetValue: string, rule: RuleConfig): boolean {
   return false;
 }
 
+function matchesArgsRegex(event: NormalizedHookEvent, rule: RuleConfig): boolean {
+  if (!rule.match.args_regex) return true;
+  const payloadText = event.contentPreview ?? '';
+  if (!payloadText) return false;
+  try {
+    const re = new RegExp(rule.match.args_regex, rule.match.case_sensitive ? '' : 'i');
+    return re.test(payloadText);
+  } catch {
+    return false;
+  }
+}
+
 export function matchesRule(
   event: NormalizedHookEvent,
   rule: RuleConfig,
@@ -274,6 +287,12 @@ export function matchesRule(
 ): boolean {
   if (!rule.enabled) return false;
   if (!targetMatchesAction(rule.target, event.actionType)) return false;
+  if (!matchesArgsRegex(event, rule)) return false;
+
+  const hasTargetMatcher = Boolean(rule.match.regex || rule.match.prefix || rule.match.glob);
+  if (!hasTargetMatcher) {
+    return Boolean(rule.match.args_regex);
+  }
   if (!event.target) return false;
 
   const isFileAction = event.actionType === 'file_read' || event.actionType === 'file_write';

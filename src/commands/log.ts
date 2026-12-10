@@ -4,6 +4,7 @@ import { getDefaultConfig } from '../config/defaults.js';
 import { loadConfig } from '../config/loader.js';
 import { estimateEventCost } from '../engine/budget.js';
 import { computeTargetHash } from '../engine/loop-detector.js';
+import { evaluatePostToolOutput } from '../engine/output-scanner.js';
 import { evaluateTokenMisuse } from '../engine/token-misuse.js';
 import {
   computeExactUsageDelta,
@@ -13,6 +14,7 @@ import {
 } from '../engine/usage-ingestor.js';
 import { openDatabase } from '../storage/db.js';
 import { HookGuardRepository } from '../storage/repository.js';
+import { dispatchWebhookNotification } from '../utils/notifier.js';
 import { readStdinJson } from '../utils/stdin.js';
 
 export interface LogCommandOptions {
@@ -58,6 +60,8 @@ export async function runLogCommand(options: LogCommandOptions = {}): Promise<vo
       0,
       config.token_misuse,
     );
+    const outputScan = evaluatePostToolOutput(event, config.output_scanner, config.secret_dlp);
+    const postAlerts = [...postSpikeCheck.alerts, ...outputScan.alerts];
     let costEstimate = rawStepEstimate;
     let exactUsage: { watermarkJson: string; replaceSessionTotals?: boolean } | undefined;
 
@@ -87,8 +91,25 @@ export async function runLogCommand(options: LogCommandOptions = {}): Promise<vo
       costEstimate,
       config.budget.session_limit_usd,
       exactUsage,
-      postSpikeCheck.alerts,
+      postAlerts,
     );
+
+    if (postAlerts.length > 0) {
+      dispatchWebhookNotification(
+        event,
+        {
+          decision: 'warn',
+          reason: postAlerts[0]?.message,
+          matchedRuleId: postAlerts[0]?.ruleId,
+          alerts: postAlerts,
+          estimatedInputTokens: costEstimate.inputTokens,
+          estimatedCachedTokens: costEstimate.cachedInputTokens,
+          estimatedOutputTokens: costEstimate.outputTokens,
+          estimatedCostUsd: costEstimate.costUsd,
+        },
+        config.notifications,
+      );
+    }
 
     const response = adapter.formatPostToolResponse();
     process.stdout.write(`${JSON.stringify(response)}\n`);

@@ -1,6 +1,7 @@
 import {
   classifyToolAction,
   extractPayloadSessionTitle,
+  extractToolOutputPreview,
   type EvaluationResult,
   type HookAdapter,
   type HookPhase,
@@ -101,6 +102,7 @@ export const claudeCodeAdapter: HookAdapter = {
       actionType,
       target,
       contentPreview,
+      outputPreview: extractToolOutputPreview(payload),
       transcriptPath,
       cwd,
       modelName,

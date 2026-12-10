@@ -11,7 +11,7 @@ export type AgentType =
 
 export type HookPhase = 'pre' | 'post';
 
-export type ActionType = 'shell' | 'file_read' | 'file_write' | 'other';
+export type ActionType = 'shell' | 'file_read' | 'file_write' | 'mcp' | 'other';
 
 export type Decision = 'allow' | 'warn' | 'block';
 
@@ -25,6 +25,7 @@ export interface NormalizedHookEvent {
   actionType: ActionType;
   target: string;
   contentPreview?: string;
+  outputPreview?: string;
   transcriptPath?: string;
   cwd: string;
   modelName?: string;
@@ -48,7 +49,14 @@ export type AlertType =
   | 'concurrency_limit'
   | 'bloat_detected'
   | 'token_spike'
-  | 'token_misuse';
+  | 'token_misuse'
+  | 'workspace_jail'
+  | 'daily_budget_warn'
+  | 'daily_budget_exceeded'
+  | 'project_budget_warn'
+  | 'project_budget_exceeded'
+  | 'output_secret_leak'
+  | 'prompt_injection';
 
 export type AlertSeverity = 'info' | 'warn' | 'critical';
 
@@ -81,6 +89,30 @@ export interface HookAdapter {
 }
 
 const MAX_CONTENT_PREVIEW_CHARS = 262_144;
+const MAX_OUTPUT_PREVIEW_CHARS = 65_536;
+
+export function serializeBounded(value: unknown, maxChars = MAX_CONTENT_PREVIEW_CHARS): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  const raw = typeof value === 'string' ? value : JSON.stringify(value);
+  if (!raw) return undefined;
+  return raw.length > maxChars ? raw.slice(0, maxChars) : raw;
+}
+
+export function extractToolOutputPreview(
+  ...records: Array<Record<string, unknown> | undefined>
+): string | undefined {
+  const keys = ['tool_response', 'output', 'stdout', 'result', 'response', 'postToolUse', 'error'];
+  for (const rec of records) {
+    if (!rec) continue;
+    for (const key of keys) {
+      if (rec[key] !== undefined && rec[key] !== null && rec[key] !== '') {
+        const preview = serializeBounded(rec[key], MAX_OUTPUT_PREVIEW_CHARS);
+        if (preview) return preview;
+      }
+    }
+  }
+  return undefined;
+}
 
 export function extractWriteContent(args: Record<string, unknown>): string | undefined {
   const direct = pickString(args, [
@@ -188,6 +220,46 @@ export function classifyToolAction(toolName: string, args: Record<string, unknow
   }
 
   const lower = toolName.toLowerCase();
+
+  // MCP tool invocations across Claude Code, Antigravity, Codex, Cline, Gemini CLI, OpenCode
+  if (lower === 'call_mcp_tool' || lower === 'use_mcp_tool') {
+    const server = pickString(args, ['ServerName', 'server_name', 'server']) ?? 'mcp';
+    const mcpTool = pickString(args, ['ToolName', 'tool_name', 'tool']) ?? toolName;
+    const mcpArgs = args.Arguments ?? args.arguments ?? args.parameters ?? args;
+    return {
+      actionType: 'mcp',
+      target: `${server.trim()}/${mcpTool.trim()}`,
+      contentPreview: serializeBounded(mcpArgs),
+    };
+  }
+  if (lower === 'read_resource' || lower === 'list_resources') {
+    const server = pickString(args, ['ServerName', 'server_name', 'server']) ?? 'mcp';
+    return {
+      actionType: 'mcp',
+      target: `${server.trim()}/${toolName.trim()}`,
+      contentPreview: serializeBounded(args),
+    };
+  }
+  if (lower.startsWith('mcp__')) {
+    const parts = toolName.slice(5).split('__');
+    const server = parts[0] || 'mcp';
+    const mcpTool = parts.slice(1).join('__') || toolName;
+    return {
+      actionType: 'mcp',
+      target: `${server}/${mcpTool}`,
+      contentPreview: serializeBounded(args),
+    };
+  }
+  if (lower.startsWith('mcp_') && toolName.split('_').length >= 3) {
+    const parts = toolName.slice(4).split('_');
+    const server = parts[0] || 'mcp';
+    const mcpTool = parts.slice(1).join('_') || toolName;
+    return {
+      actionType: 'mcp',
+      target: `${server}/${mcpTool}`,
+      contentPreview: serializeBounded(args),
+    };
+  }
 
   // Shell / terminal execution tools
   if (

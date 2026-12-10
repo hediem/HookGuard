@@ -158,6 +158,51 @@ export class HookGuardRepository {
     return Boolean(row);
   }
 
+  getDailySpendUsd(startOfDayMs: number): number {
+    const row = this.db
+      .prepare(`
+        SELECT
+          COALESCE((SELECT SUM(estimated_cost_usd) FROM sessions WHERE started_at >= ?), 0.0) +
+          COALESCE((
+            SELECT SUM(te.estimated_cost_usd)
+            FROM tool_events te
+            JOIN sessions s ON s.id = te.session_id
+            WHERE s.started_at < ? AND te.created_at >= ?
+          ), 0.0) AS total
+      `)
+      .get(startOfDayMs, startOfDayMs, startOfDayMs) as { total: number };
+    return Number((row?.total ?? 0).toFixed(6));
+  }
+
+  hasDailyAlertSince(type: string, sinceMs: number): boolean {
+    const row = this.db
+      .prepare('SELECT 1 FROM alerts WHERE type = ? AND created_at >= ? LIMIT 1')
+      .get(type, sinceMs);
+    return Boolean(row);
+  }
+
+  getProjectSpendUsd(projectId: string): number {
+    const row = this.db
+      .prepare(
+        'SELECT COALESCE(SUM(estimated_cost_usd), 0.0) AS total FROM sessions WHERE COALESCE(project_id, workspace_path) = ?',
+      )
+      .get(projectId) as { total: number };
+    return Number((row?.total ?? 0).toFixed(6));
+  }
+
+  hasProjectAlert(projectId: string, type: string): boolean {
+    const row = this.db
+      .prepare(`
+        SELECT 1
+        FROM alerts a
+        JOIN sessions s ON s.id = a.session_id
+        WHERE COALESCE(s.project_id, s.workspace_path) = ? AND a.type = ?
+        LIMIT 1
+      `)
+      .get(projectId, type);
+    return Boolean(row);
+  }
+
   getActiveInFlightCommands(
     sinceTimestampMs: number,
     excludeSessionId?: string,

@@ -171,6 +171,42 @@ export const RECOMMENDED_RULES: RuleConfig[] = [
     message: 'Access to sensitive environment or key file blocked by HookGuard.',
   },
   {
+    id: 'protect-home-credentials',
+    description: 'Block reading or overwriting personal SSH, cloud, registry, and token credential stores',
+    enabled: true,
+    target: 'any',
+    match: {
+      glob: [
+        '**/.ssh/id_*',
+        '**/.ssh/authorized_keys',
+        '**/.aws/credentials',
+        '**/.kube/config',
+        '**/.npmrc',
+        '**/.pypirc',
+        '**/.netrc',
+        '**/.git-credentials',
+        '**/.docker/config.json',
+        '**/.config/gh/hosts.yml',
+      ],
+      case_sensitive: false,
+    },
+    action: 'block',
+    message: 'Access to sensitive host/cloud credential file blocked by HookGuard.',
+  },
+  {
+    id: 'block-data-exfiltration',
+    description: 'Block uploading sensitive files or dumping environment secrets over HTTP/TCP',
+    enabled: true,
+    target: 'command',
+    match: {
+      regex:
+        '(?:\\bcurl\\b[^;&|\\r\\n]*(?:(?:-d|--data(?:-binary|-raw|-urlencode)?|-F|--form)\\s+[\'"]?(?:[^\\s\'"]*=)?@|(?:-T|--upload-file)\\s+[\'"]?)[^\\s\'"]*(?:\\.env(?!\\.(?:example|sample|template)\\b)|\\.(?:pem|key)\\b|id_rsa|\\.ssh|\\.aws[/\\\\]credentials|\\.kube[/\\\\]config|\\.npmrc|\\.netrc|/proc/[^\\s\'"]*/environ))|(?:\\bcurl\\b[^;&|\\r\\n]*(?:-d|--data(?:-binary|-raw|-urlencode)?)\\s+[\'"]?\\$\\((?:cat|printenv|env)\\b)|(?:\\bwget\\b[^;&|\\r\\n]*--post-file[=\\s][\'"]?[^\\s\'"]*(?:\\.env(?!\\.(?:example|sample|template)\\b)|\\.(?:pem|key)\\b|id_rsa|\\.ssh|\\.aws))|(?:\\b(?:Invoke-RestMethod|Invoke-WebRequest|irm|iwr)\\b[^;&|\\r\\n]*-InFile\\s+[\'"]?[^\\s\'"]*(?:\\.env(?!\\.(?:example|sample|template)\\b)|\\.(?:pem|key)\\b|id_rsa|\\.ssh|\\.aws))|(?:\\b(?:nc|ncat|netcat)\\b[^;&|\\r\\n]*<\\s*[^\\s]*(?:\\.env|\\.(?:pem|key)\\b|id_rsa))|(?:/dev/tcp/[^\\s]+)',
+      case_sensitive: false,
+    },
+    action: 'block',
+    message: 'Blocked potential data exfiltration of sensitive files or environment secrets over the network.',
+  },
+  {
     id: 'warn-env-in-command',
     description: 'Warn when shell commands inspect .env files',
     enabled: true,
@@ -350,6 +386,46 @@ export const CLOUD_SAFE_RULES: RuleConfig[] = [
   },
 ];
 
+export const MCP_SAFE_RULES: RuleConfig[] = [
+  {
+    id: 'mcp-block-destructive-sql',
+    description: 'Prevent destructive DROP, TRUNCATE, or unqualified DELETE SQL executed through MCP tools',
+    enabled: true,
+    target: 'mcp',
+    match: {
+      args_regex:
+        '\\bDROP\\s+(?:TABLE|DATABASE|SCHEMA)\\b|\\bTRUNCATE\\s+(?!-)(?:TABLE\\s+)?["\'`\\[\\w.]+|\\bDELETE\\s+FROM\\s+["\'`\\[\\w.]+(?:\\s*;|\\s*["\']|\\s*$)',
+      case_sensitive: false,
+    },
+    action: 'block',
+    message: 'MCP-safe preset blocked destructive SQL statement in MCP tool arguments.',
+  },
+  {
+    id: 'mcp-block-destructive-ops',
+    description: 'Prevent destructive delete/destroy/purge/revoke mutations across external MCP servers',
+    enabled: true,
+    target: 'mcp',
+    match: {
+      regex: '/(?:delete|destroy|drop|purge|terminate|wipe|revoke)(?:$|[_-])|[_-](?:delete|destroy|drop|purge|terminate)$',
+      case_sensitive: false,
+    },
+    action: 'block',
+    message: 'MCP-safe preset blocked destructive external MCP operation.',
+  },
+  {
+    id: 'mcp-warn-external-side-effects',
+    description: 'Require human confirmation before MCP tools send external messages/emails or trigger billing mutations',
+    enabled: true,
+    target: 'mcp',
+    match: {
+      regex: '/(?:send_email|send_message|post_message|publish|create_refund|create_charge|transfer|capture_payment)\\b',
+      case_sensitive: false,
+    },
+    action: 'warn',
+    message: 'MCP-safe preset requires confirmation for external communication or payment MCP tool call.',
+  },
+];
+
 export function getDefaultConfig(): HookGuardConfig {
   return HookGuardConfigSchema.parse({});
 }
@@ -377,6 +453,12 @@ export function resolveEffectiveRules(config: HookGuardConfig): RuleConfig[] {
 
   if (config.presets.includes('cloud-safe')) {
     for (const rule of CLOUD_SAFE_RULES) {
+      byId.set(rule.id, rule);
+    }
+  }
+
+  if (config.presets.includes('mcp-safe')) {
+    for (const rule of MCP_SAFE_RULES) {
       byId.set(rule.id, rule);
     }
   }

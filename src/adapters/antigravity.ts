@@ -1,6 +1,7 @@
 import {
   classifyToolAction,
   extractPayloadSessionTitle,
+  extractToolOutputPreview,
   sanitizeSessionTitle,
   type EvaluationResult,
   type HookAdapter,
@@ -59,7 +60,8 @@ export const antigravityAdapter: HookAdapter = {
     const rawInputChars = JSON.stringify(args).length;
     const errorStr = typeof payload.error === 'string' ? payload.error.trim() : '';
     const isError = errorStr.length > 0;
-    const rawOutputChars = errorStr.length;
+    const outputPreview = extractToolOutputPreview(payload, toolCall);
+    const rawOutputChars = outputPreview ? outputPreview.length : errorStr.length;
 
     return {
       agent: 'antigravity',
@@ -71,6 +73,7 @@ export const antigravityAdapter: HookAdapter = {
       actionType,
       target,
       contentPreview,
+      outputPreview,
       cwd,
       modelName,
       rawInputChars,

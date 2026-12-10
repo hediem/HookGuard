@@ -1,6 +1,7 @@
 import {
   classifyToolAction,
   extractPayloadSessionTitle,
+  extractToolOutputPreview,
   type EvaluationResult,
   type HookAdapter,
   type HookPhase,
@@ -78,6 +79,7 @@ export const clineAdapter: HookAdapter = {
       actionType,
       target,
       contentPreview,
+      outputPreview: extractToolOutputPreview(toolPayload, payload),
       cwd,
       modelName: typeof payload.model === 'string' ? payload.model : undefined,
       rawInputChars: JSON.stringify(params).length,

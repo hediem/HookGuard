@@ -181,6 +181,12 @@ export function evaluateSecretDlp(
     }
     textToScan = event.target;
     sourceLabel = 'shell command';
+  } else if (event.actionType === 'mcp') {
+    if (!config.scan_mcp_calls || !event.contentPreview) {
+      return { triggered: false };
+    }
+    textToScan = event.contentPreview;
+    sourceLabel = `MCP tool call "${event.target}"`;
   } else {
     return { triggered: false };
   }

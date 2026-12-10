@@ -9,6 +9,7 @@ import { parseSessionTitleFromJsonl } from '../engine/usage-ingestor.js';
 import { openDatabase } from '../storage/db.js';
 import { HookGuardRepository } from '../storage/repository.js';
 import { dispatchWebhookNotification } from '../utils/notifier.js';
+import { resolveProjectId } from '../utils/project.js';
 import { readStdinJson } from '../utils/stdin.js';
 
 export interface CheckCommandOptions {
@@ -88,6 +89,27 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
         session.estimated_output_tokens
       : 0;
 
+    let dailySpentUsd = 0;
+    let dailyAlreadyWarned = false;
+    if (effectiveConfig.budget.daily_limit_usd) {
+      const nowDate = new Date(event.timestamp);
+      const startOfDayMs = new Date(
+        nowDate.getFullYear(),
+        nowDate.getMonth(),
+        nowDate.getDate(),
+      ).getTime();
+      dailySpentUsd = repo.getDailySpendUsd(startOfDayMs);
+      dailyAlreadyWarned = repo.hasDailyAlertSince('daily_budget_warn', startOfDayMs);
+    }
+
+    let projectSpentUsd = 0;
+    let projectAlreadyWarned = false;
+    if (effectiveConfig.budget.project_limit_usd) {
+      const projKey = resolveProjectId(event.cwd) || event.cwd;
+      projectSpentUsd = repo.getProjectSpendUsd(projKey);
+      projectAlreadyWarned = repo.hasProjectAlert(projKey, 'project_budget_warn');
+    }
+
     let result = evaluateHookEvent(event, effectiveConfig, {
       recentEvents,
       sessionSpentUsd: session?.estimated_cost_usd ?? 0,
@@ -96,6 +118,10 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
       sessionCallCount: session?.total_calls ?? 0,
       sessionTotalTokens,
       sessionTurnAlreadyWarned,
+      dailySpentUsd,
+      dailyAlreadyWarned,
+      projectSpentUsd,
+      projectAlreadyWarned,
       activeInFlightCommands,
     });
 

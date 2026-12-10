@@ -101,6 +101,10 @@ function ensureMigrations(db: DatabaseSync): void {
       'CREATE INDEX IF NOT EXISTS idx_tool_events_inflight ON tool_events(phase, action_type, completed_at, created_at DESC);',
     );
   }
+  execWithRetry(
+    db,
+    'CREATE INDEX IF NOT EXISTS idx_tool_events_created ON tool_events(created_at DESC);',
+  );
 
   const hasAllowOnce = db
     .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'allow_once_grants'")
