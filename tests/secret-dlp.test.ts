@@ -124,7 +124,8 @@ describe('Secret / PII DLP Scanner', () => {
     expect(highEntropy?.detectorId).toBe('dlp-high-entropy-secret');
 
     // Low-entropy placeholder assignment should NOT trigger
-    const lowEntropy = scanTextForSecrets('const api_key = "aaaaaaaaaaaaaaaaaaaaaaaa";', cfg);
+    const lowEntropyPlaceholder = 'a'.repeat(24);
+    const lowEntropy = scanTextForSecrets(`const api_key = "${lowEntropyPlaceholder}";`, cfg);
     expect(lowEntropy).toBeUndefined();
 
     // Invalid allowlist regex should fail config validation
