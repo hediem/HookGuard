@@ -162,6 +162,7 @@ describe('Dashboard v2 (SSE stream, One-Click Block Rule, Session Audit Export)'
       expect(cfgApiData.mtimeMs).toBeGreaterThan(0);
       expect(cfgApiData.rawYaml).toContain('session_limit_usd: 19.5');
     } finally {
+      server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });

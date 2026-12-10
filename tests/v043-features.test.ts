@@ -346,6 +346,7 @@ describe('HookGuard v0.4.3 Dogfooding Fixes & CLI/Dashboard Upgrades', () => {
       expect(body.session.extra_calls).toBe(5);
       expect(body.session.budget_limit_usd).toBe(7.5);
     } finally {
+      server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
 
