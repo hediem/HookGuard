@@ -120,6 +120,70 @@ export function lookupAntigravityConversationTitle(
 }
 
 /**
+ * Searches Antigravity's local `conversation_summaries.db` for conversations
+ * (or unnamed subagent child conversations whose parent title matches) matching `query`.
+ * Used for server-side SQLite pagination so search works across official sidebar titles.
+ */
+export function searchAntigravityConversationIdsByTitle(
+  query: string,
+  explicitDbPath?: string,
+  maxResults = 200,
+): string[] {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+
+  const dbPath = resolveAntigravitySummariesDbPath(explicitDbPath);
+  if (!dbPath || !fs.existsSync(dbPath)) return [];
+
+  const escaped = trimmed.replace(/[\\%_]/g, '\\$&');
+  const likePattern = `%${escaped}%`;
+  const ids = new Set<string>();
+
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    db.exec('PRAGMA busy_timeout = 200;');
+
+    const directRows = db
+      .prepare(
+        `SELECT conversation_id FROM conversation_summaries WHERE title LIKE ? ESCAPE '\\' LIMIT ?`,
+      )
+      .all(likePattern, maxResults) as Array<{ conversation_id: string }>;
+
+    for (const row of directRows) {
+      if (row.conversation_id) ids.add(row.conversation_id);
+    }
+
+    if (ids.size < maxResults) {
+      const childRows = db
+        .prepare(
+          `SELECT cs.conversation_id
+           FROM conversation_summaries cs
+           JOIN conversation_summaries p ON p.conversation_id = cs.parent_conversation_id
+           WHERE (cs.title IS NULL OR cs.title = '')
+             AND p.title LIKE ? ESCAPE '\\'
+           LIMIT ?`,
+        )
+        .all(likePattern, maxResults - ids.size) as Array<{ conversation_id: string }>;
+
+      for (const row of childRows) {
+        if (row.conversation_id) ids.add(row.conversation_id);
+      }
+    }
+  } catch {
+    // Fail open silently
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // ignore close errors
+    }
+  }
+
+  return Array.from(ids);
+}
+
+/**
  * Enriches Antigravity session records in-memory with their latest official
  * sidebar titles from Antigravity's local `conversation_summaries.db` in a single
  * batched read-only query (<1ms).

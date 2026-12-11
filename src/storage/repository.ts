@@ -86,6 +86,48 @@ export interface AlertRecord {
   created_at: number;
 }
 
+export interface EnrichedAlertRecord extends AlertRecord {
+  session_title?: string | null;
+  session_agent?: string | null;
+  workspace_path?: string | null;
+  project_id?: string | null;
+  session_status?: string | null;
+  event_target?: string | null;
+  event_action_type?: string | null;
+  event_tool_name?: string | null;
+}
+
+export interface PaginatedSessionsResult {
+  sessions: SessionRecord[];
+  total: number;
+  limit: number;
+  offset: number;
+  distinctProjects: string[];
+  distinctAgents: string[];
+}
+
+export interface PaginatedAlertsResult {
+  alerts: EnrichedAlertRecord[];
+  total: number;
+  limit: number;
+  offset: number;
+  typeCounts: Record<string, number>;
+}
+
+export interface PaginatedToolEventsResult {
+  events: ToolEventRecord[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface PaginatedProjectsResult {
+  projects: ProjectRollup[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
 export interface AllowOnceGrantRecord {
   id: number;
   action_type: string;
@@ -108,6 +150,46 @@ export interface OverviewStats {
   avgLatencyMs: number;
 }
 
+function escapeSqlLike(raw: string): string {
+  return raw.replace(/[\\%_]/g, '\\$&');
+}
+
+function toContainsLike(raw: string): string {
+  return `%${escapeSqlLike(raw)}%`;
+}
+
+function extractProjectName(workspacePath?: string | null): string | null {
+  const cleaned = (workspacePath ?? '').trim().replace(/[\\/]+$/, '');
+  if (!cleaned) return null;
+  const parts = cleaned.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? cleaned;
+}
+
+function appendProjectFilterCondition(
+  alias: string,
+  project: string,
+  conditions: string[],
+  params: Array<string | number>,
+): void {
+  const trimmed = project.trim();
+  if (!trimmed || trimmed === 'all') return;
+  const escaped = escapeSqlLike(trimmed);
+  const slashSuffix = `%/${escaped}`;
+  const backslashSuffix = `%\\\\${escaped}`;
+
+  conditions.push(
+    `(
+      LOWER(RTRIM(RTRIM(${alias}.workspace_path, '/'), '\\')) = LOWER(?)
+      OR LOWER(RTRIM(RTRIM(${alias}.workspace_path, '/'), '\\')) LIKE LOWER(?) ESCAPE '\\'
+      OR LOWER(RTRIM(RTRIM(${alias}.workspace_path, '/'), '\\')) LIKE LOWER(?) ESCAPE '\\'
+      OR LOWER(RTRIM(RTRIM(COALESCE(${alias}.project_id, ''), '/'), '\\')) = LOWER(?)
+      OR LOWER(RTRIM(RTRIM(COALESCE(${alias}.project_id, ''), '/'), '\\')) LIKE LOWER(?) ESCAPE '\\'
+      OR LOWER(RTRIM(RTRIM(COALESCE(${alias}.project_id, ''), '/'), '\\')) LIKE LOWER(?) ESCAPE '\\'
+    )`,
+  );
+  params.push(trimmed, slashSuffix, backslashSuffix, trimmed, slashSuffix, backslashSuffix);
+}
+
 export class HookGuardRepository {
   constructor(private readonly db: DatabaseSync) {}
 
@@ -119,6 +201,98 @@ export class HookGuardRepository {
   listSessions(limit = 50): SessionRecord[] {
     const stmt = this.db.prepare('SELECT * FROM sessions ORDER BY updated_at DESC LIMIT ?');
     return stmt.all(limit) as unknown as SessionRecord[];
+  }
+
+  getDistinctProjectsAndAgents(): { distinctProjects: string[]; distinctAgents: string[] } {
+    const projRows = this.db
+      .prepare('SELECT DISTINCT workspace_path, project_id FROM sessions')
+      .all() as Array<{ workspace_path: string; project_id: string | null }>;
+    const projSet = new Set<string>();
+    for (const row of projRows) {
+      const name = extractProjectName(row.workspace_path) ?? extractProjectName(row.project_id);
+      if (name) projSet.add(name);
+    }
+
+    const agentRows = this.db
+      .prepare(
+        "SELECT DISTINCT agent FROM sessions WHERE agent IS NOT NULL AND agent != '' ORDER BY agent ASC",
+      )
+      .all() as Array<{ agent: string }>;
+
+    return {
+      distinctProjects: Array.from(projSet).sort((a, b) => a.localeCompare(b)),
+      distinctAgents: agentRows.map((r) => r.agent),
+    };
+  }
+
+  listSessionsPaginated(
+    options: {
+      limit?: number;
+      offset?: number;
+      search?: string;
+      project?: string;
+      agent?: string;
+      status?: string;
+      matchingSessionIds?: string[];
+    } = {},
+  ): PaginatedSessionsResult {
+    const limit = Math.min(500, Math.max(1, Math.trunc(options.limit ?? 25)));
+    const offset = Math.max(0, Math.trunc(options.offset ?? 0));
+    const conditions: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (options.agent && options.agent !== 'all') {
+      conditions.push('s.agent = ?');
+      params.push(options.agent);
+    }
+    if (options.status && options.status !== 'all') {
+      conditions.push('s.status = ?');
+      params.push(options.status);
+    }
+    if (options.project && options.project !== 'all') {
+      appendProjectFilterCondition('s', options.project, conditions, params);
+    }
+    const search = options.search?.trim();
+    if (search) {
+      const like = toContainsLike(search);
+      const extraIds = (options.matchingSessionIds ?? []).slice(0, 200);
+      const idClause =
+        extraIds.length > 0 ? ` OR s.id IN (${extraIds.map(() => '?').join(', ')})` : '';
+      conditions.push(
+        `(
+          s.id LIKE ? ESCAPE '\\'
+          OR COALESCE(s.title, '') LIKE ? ESCAPE '\\'
+          OR s.workspace_path LIKE ? ESCAPE '\\'
+          OR COALESCE(s.project_id, '') LIKE ? ESCAPE '\\'
+          OR s.agent LIKE ? ESCAPE '\\'
+          OR COALESCE(s.model_name, '') LIKE ? ESCAPE '\\'${idClause}
+        )`,
+      );
+      params.push(like, like, like, like, like, like, ...extraIds);
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
+    const countRow = this.db
+      .prepare(`SELECT COUNT(*) AS cnt FROM sessions s ${whereClause}`)
+      .get(...params) as { cnt: number };
+
+    const sessions = this.db
+      .prepare(
+        `SELECT s.* FROM sessions s ${whereClause} ORDER BY s.updated_at DESC, s.id DESC LIMIT ? OFFSET ?`,
+      )
+      .all(...params, limit, offset) as unknown as SessionRecord[];
+
+    const { distinctProjects, distinctAgents } = this.getDistinctProjectsAndAgents();
+
+    return {
+      sessions,
+      total: countRow?.cnt ?? 0,
+      limit,
+      offset,
+      distinctProjects,
+      distinctAgents,
+    };
   }
 
   getRecentEvents(sessionId: string, limit = 100): HistoricalToolEvent[] {
@@ -341,6 +515,176 @@ export class HookGuardRepository {
       LIMIT ?
     `);
     return stmt.all(...params) as unknown as AlertRecord[];
+  }
+
+  listToolEventsPaginated(
+    options: {
+      limit?: number;
+      offset?: number;
+      sessionId?: string;
+      decision?: string;
+      phase?: string;
+      search?: string;
+    } = {},
+  ): PaginatedToolEventsResult {
+    const limit = Math.min(500, Math.max(1, Math.trunc(options.limit ?? 30)));
+    const offset = Math.max(0, Math.trunc(options.offset ?? 0));
+    const conditions: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (options.sessionId) {
+      conditions.push('session_id = ?');
+      params.push(options.sessionId);
+    }
+    if (options.decision && options.decision !== 'all') {
+      conditions.push('decision = ?');
+      params.push(options.decision);
+    }
+    if (options.phase && options.phase !== 'all') {
+      conditions.push('phase = ?');
+      params.push(options.phase);
+    }
+    const search = options.search?.trim();
+    if (search) {
+      const like = toContainsLike(search);
+      conditions.push(
+        `(
+          target LIKE ? ESCAPE '\\'
+          OR tool_name LIKE ? ESCAPE '\\'
+          OR COALESCE(matched_rule_id, '') LIKE ? ESCAPE '\\'
+          OR COALESCE(reason, '') LIKE ? ESCAPE '\\'
+        )`,
+      );
+      params.push(like, like, like, like);
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const countRow = this.db
+      .prepare(`SELECT COUNT(*) AS cnt FROM tool_events ${whereClause}`)
+      .get(...params) as { cnt: number };
+
+    const events = this.db
+      .prepare(
+        `SELECT * FROM tool_events ${whereClause} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+      )
+      .all(...params, limit, offset) as unknown as ToolEventRecord[];
+
+    return {
+      events,
+      total: countRow?.cnt ?? 0,
+      limit,
+      offset,
+    };
+  }
+
+  listAlertsPaginated(
+    options: {
+      limit?: number;
+      offset?: number;
+      sessionId?: string;
+      type?: string;
+      severity?: string;
+      search?: string;
+      project?: string;
+      agent?: string;
+      matchingSessionIds?: string[];
+    } = {},
+  ): PaginatedAlertsResult {
+    const limit = Math.min(500, Math.max(1, Math.trunc(options.limit ?? 30)));
+    const offset = Math.max(0, Math.trunc(options.offset ?? 0));
+    const baseConditions: string[] = [];
+    const baseParams: Array<string | number> = [];
+
+    if (options.sessionId) {
+      baseConditions.push('a.session_id = ?');
+      baseParams.push(options.sessionId);
+    }
+    if (options.severity && options.severity !== 'all') {
+      baseConditions.push('a.severity = ?');
+      baseParams.push(options.severity);
+    }
+    if (options.agent && options.agent !== 'all') {
+      baseConditions.push('s.agent = ?');
+      baseParams.push(options.agent);
+    }
+    if (options.project && options.project !== 'all') {
+      appendProjectFilterCondition('s', options.project, baseConditions, baseParams);
+    }
+    const search = options.search?.trim();
+    if (search) {
+      const like = toContainsLike(search);
+      const extraIds = (options.matchingSessionIds ?? []).slice(0, 200);
+      const idClause =
+        extraIds.length > 0 ? ` OR a.session_id IN (${extraIds.map(() => '?').join(', ')})` : '';
+      baseConditions.push(
+        `(
+          a.message LIKE ? ESCAPE '\\'
+          OR a.title LIKE ? ESCAPE '\\'
+          OR COALESCE(a.rule_id, '') LIKE ? ESCAPE '\\'
+          OR a.session_id LIKE ? ESCAPE '\\'
+          OR COALESCE(s.title, '') LIKE ? ESCAPE '\\'
+          OR COALESCE(te.target, '') LIKE ? ESCAPE '\\'${idClause}
+        )`,
+      );
+      baseParams.push(like, like, like, like, like, like, ...extraIds);
+    }
+
+    const baseJoins = `
+      FROM alerts a
+      LEFT JOIN sessions s ON s.id = a.session_id
+      LEFT JOIN tool_events te ON te.id = a.tool_event_id
+    `;
+    const baseWhere = baseConditions.length > 0 ? `WHERE ${baseConditions.join(' AND ')}` : '';
+
+    const countByTypeRows = this.db
+      .prepare(`SELECT a.type AS type, COUNT(*) AS cnt ${baseJoins} ${baseWhere} GROUP BY a.type`)
+      .all(...baseParams) as Array<{ type: string; cnt: number }>;
+
+    const typeCounts: Record<string, number> = {};
+    let totalAllTypes = 0;
+    for (const row of countByTypeRows) {
+      typeCounts[row.type] = row.cnt;
+      totalAllTypes += row.cnt;
+    }
+
+    const rowConditions = [...baseConditions];
+    const rowParams = [...baseParams];
+    let total = totalAllTypes;
+
+    if (options.type && options.type !== 'all') {
+      rowConditions.push('a.type = ?');
+      rowParams.push(options.type);
+      total = typeCounts[options.type] ?? 0;
+    }
+
+    const rowWhere = rowConditions.length > 0 ? `WHERE ${rowConditions.join(' AND ')}` : '';
+
+    const alerts = this.db
+      .prepare(`
+        SELECT
+          a.*,
+          s.title AS session_title,
+          s.agent AS session_agent,
+          s.workspace_path AS workspace_path,
+          s.project_id AS project_id,
+          s.status AS session_status,
+          te.target AS event_target,
+          te.action_type AS event_action_type,
+          te.tool_name AS event_tool_name
+        ${baseJoins}
+        ${rowWhere}
+        ORDER BY a.created_at DESC, a.id DESC
+        LIMIT ? OFFSET ?
+      `)
+      .all(...rowParams, limit, offset) as unknown as EnrichedAlertRecord[];
+
+    return {
+      alerts,
+      total,
+      limit,
+      offset,
+      typeCounts,
+    };
   }
 
   recordPreToolEvent(
@@ -802,6 +1146,30 @@ export class HookGuardRepository {
       .all(now, limit) as unknown as AllowOnceGrantRecord[];
   }
 
+  revokeAllowOnceGrant(id: number): boolean {
+    const res = this.db
+      .prepare('DELETE FROM allow_once_grants WHERE id = ? AND consumed_at IS NULL')
+      .run(id);
+    return Number(res.changes) > 0;
+  }
+
+  deleteSession(sessionId: string): boolean {
+    const trimmed = sessionId.trim();
+    if (!trimmed) return false;
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare('DELETE FROM alerts WHERE session_id = ?').run(trimmed);
+      this.db.prepare('DELETE FROM tool_events WHERE session_id = ?').run(trimmed);
+      const res = this.db.prepare('DELETE FROM sessions WHERE id = ?').run(trimmed);
+      this.db.exec('COMMIT');
+      return Number(res.changes) > 0;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
   resolveSessionByIdOrPrefix(sessionIdOrPrefix?: string): SessionRecord | undefined {
     if (!sessionIdOrPrefix || !sessionIdOrPrefix.trim()) {
       return this.listSessions(1)[0];
@@ -879,6 +1247,19 @@ export class HookGuardRepository {
   }
 
   listProjectRollups(limit = 20): ProjectRollup[] {
+    return this.listProjectRollupsPaginated({ limit, offset: 0 }).projects;
+  }
+
+  listProjectRollupsPaginated(
+    options: { limit?: number; offset?: number } = {},
+  ): PaginatedProjectsResult {
+    const limit = Math.min(200, Math.max(1, Math.trunc(options.limit ?? 20)));
+    const offset = Math.max(0, Math.trunc(options.offset ?? 0));
+
+    const countRow = this.db
+      .prepare('SELECT COUNT(DISTINCT COALESCE(project_id, workspace_path)) AS cnt FROM sessions')
+      .get() as { cnt: number };
+
     const rows = this.db
       .prepare(`
         SELECT
@@ -896,9 +1277,9 @@ export class HookGuardRepository {
         FROM sessions
         GROUP BY proj_id
         ORDER BY last_updated_at DESC
-        LIMIT ?
+        LIMIT ? OFFSET ?
       `)
-      .all(limit) as Array<{
+      .all(limit, offset) as Array<{
       proj_id: string;
       lane_count: number;
       active_lanes: number | null;
@@ -912,7 +1293,7 @@ export class HookGuardRepository {
       last_updated_at: number;
     }>;
 
-    return rows.map((r) => ({
+    const projects = rows.map((r) => ({
       projectId: r.proj_id,
       laneCount: r.lane_count,
       activeLanes: r.active_lanes ?? 0,
@@ -925,6 +1306,13 @@ export class HookGuardRepository {
       totalCostUsd: Number(r.total_cost_usd.toFixed(4)),
       lastUpdatedAt: r.last_updated_at,
     }));
+
+    return {
+      projects,
+      total: countRow?.cnt ?? 0,
+      limit,
+      offset,
+    };
   }
 
   getOverviewStats(): OverviewStats {
