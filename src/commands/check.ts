@@ -8,6 +8,7 @@ import { computeTargetHash } from '../engine/loop-detector.js';
 import { parseSessionTitleFromJsonl } from '../engine/usage-ingestor.js';
 import { openDatabase } from '../storage/db.js';
 import { HookGuardRepository } from '../storage/repository.js';
+import { lookupAntigravityConversationTitle } from '../utils/antigravity-titles.js';
 import { dispatchWebhookNotification } from '../utils/notifier.js';
 import { resolveProjectId } from '../utils/project.js';
 import { readStdinJson } from '../utils/stdin.js';
@@ -48,6 +49,13 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
   try {
     const repo = new HookGuardRepository(db);
     const session = repo.getSession(event.sessionId);
+    if (event.agent === 'antigravity') {
+      const officialTitle = lookupAntigravityConversationTitle(event.sessionId);
+      if (officialTitle) {
+        event.sessionTitle = officialTitle;
+        event.sessionTitleAuthoritative = true;
+      }
+    }
     if (!event.sessionTitle && event.transcriptPath && !session?.title) {
       event.sessionTitle = parseSessionTitleFromJsonl(event.transcriptPath);
     }
@@ -80,8 +88,12 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
 
     const sessionTurnAlreadyWarned =
       effectiveConfig.budget.max_calls_per_session && session
-        ? repo.hasAlertType(event.sessionId, 'turn_limit_warn') && extraCalls === 0
+        ? repo.hasTurnWarnForLimit(event.sessionId, effectiveConfig.budget.max_calls_per_session)
         : false;
+    const sessionOperationalCallCount =
+      effectiveConfig.budget.max_calls_per_session && session
+        ? repo.getOperationalCallCount(event.sessionId)
+        : (session?.total_calls ?? 0);
 
     const sessionTotalTokens = session
       ? session.estimated_input_tokens +
@@ -116,6 +128,7 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
       sessionAlreadyWarned:
         session?.status === 'budget_warned' || session?.status === 'budget_exceeded',
       sessionCallCount: session?.total_calls ?? 0,
+      sessionOperationalCallCount,
       sessionTotalTokens,
       sessionTurnAlreadyWarned,
       dailySpentUsd,

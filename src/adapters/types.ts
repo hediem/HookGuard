@@ -20,6 +20,7 @@ export interface NormalizedHookEvent {
   phase: HookPhase;
   sessionId: string;
   sessionTitle?: string;
+  sessionTitleAuthoritative?: boolean;
   toolCallId?: string;
   toolName: string;
   actionType: ActionType;

@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { antigravityAdapter } from '../src/adapters/antigravity.js';
 import { claudeCodeAdapter } from '../src/adapters/claude-code.js';
@@ -10,11 +11,16 @@ import type { NormalizedHookEvent } from '../src/adapters/types.js';
 import { windsurfAdapter } from '../src/adapters/windsurf.js';
 import { getDefaultConfig } from '../src/config/defaults.js';
 import { parseConfigYaml } from '../src/config/loader.js';
-import { OutputScannerSchema, SecretDlpSchema } from '../src/config/schema.js';
+import { OutputScannerSchema, SecretDlpSchema, TokenMisuseSchema } from '../src/config/schema.js';
 import { evaluateHookEvent } from '../src/engine/evaluator.js';
 import { evaluatePostToolOutput } from '../src/engine/output-scanner.js';
+import { evaluateTokenMisuse } from '../src/engine/token-misuse.js';
 import { openDatabase } from '../src/storage/db.js';
 import { HookGuardRepository } from '../src/storage/repository.js';
+import {
+  enrichSessionsWithAntigravityTitles,
+  lookupAntigravityConversationTitle,
+} from '../src/utils/antigravity-titles.js';
 
 const CLI_PATH = path.resolve(process.cwd(), 'dist', 'cli.js');
 const tempDirs: string[] = [];
@@ -382,5 +388,156 @@ workspace_jail:
     } finally {
       db.close();
     }
+  });
+
+  it('7. formats token-misuse counts with en-US ASCII digits and excludes UI meta tools from max_calls_per_session', () => {
+    const misuseCfg = TokenMisuseSchema.parse({
+      enabled: true,
+      max_step_tokens: 1000,
+      zero_progress_call_threshold: 3,
+      zero_progress_token_threshold: 50000,
+      misuse_action: 'warn',
+    });
+    const misuseRes = evaluateTokenMisuse(
+      makeEvent({ toolName: 'read_file', actionType: 'file_read', target: 'README.md' }),
+      { inputTokens: 1500, cachedInputTokens: 0, outputTokens: 200, costUsd: 0.01 },
+      [
+        { toolName: 'read_file', actionType: 'file_read', target: 'a.ts', normalizedHash: '1', decision: 'allow', isError: false, createdAt: 3 },
+        { toolName: 'read_file', actionType: 'file_read', target: 'b.ts', normalizedHash: '2', decision: 'allow', isError: false, createdAt: 2 },
+        { toolName: 'read_file', actionType: 'file_read', target: 'c.ts', normalizedHash: '3', decision: 'allow', isError: false, createdAt: 1 },
+      ],
+      299000,
+      misuseCfg,
+    );
+    expect(misuseRes.triggered).toBe(true);
+    for (const alert of misuseRes.alerts) {
+      // Must use ASCII digits (e.g., "300,700"), never Persian/Arabic-Indic locale digits
+      expect(alert.message).not.toMatch(/[\u0660-\u0669\u06F0-\u06F9]/);
+    }
+    expect(misuseRes.alerts.some((a) => a.message.includes('1,700'))).toBe(true);
+    expect(misuseRes.alerts.some((a) => a.message.includes('300,700'))).toBe(true);
+
+    // Bookkeeping/UI meta tools must not consume operational calls or trigger turn-limit alerts
+    const db = openDatabase(':memory:');
+    try {
+      const repo = new HookGuardRepository(db);
+      for (let i = 0; i < 6; i++) {
+        repo.recordPreToolEvent(
+          makeEvent({ sessionId: 'meta-turn-sess', toolName: 'update_steps', actionType: 'other', target: '' }),
+          { decision: 'allow', alerts: [], estimatedInputTokens: 100, estimatedOutputTokens: 10, estimatedCostUsd: 0.001 },
+          `m${i}`,
+          5,
+          2,
+        );
+      }
+      for (let i = 0; i < 2; i++) {
+        repo.recordPreToolEvent(
+          makeEvent({ sessionId: 'meta-turn-sess', toolName: 'run_command', actionType: 'shell', target: `echo ${i}` }),
+          { decision: 'allow', alerts: [], estimatedInputTokens: 100, estimatedOutputTokens: 10, estimatedCostUsd: 0.001 },
+          `r${i}`,
+          5,
+          2,
+        );
+      }
+
+      // total_calls is 8, but operational calls is only 2!
+      expect(repo.getSession('meta-turn-sess')?.total_calls).toBe(8);
+      expect(repo.getOperationalCallCount('meta-turn-sess')).toBe(2);
+
+      const turnCfg = parseConfigYaml('version: 1\nbudget:\n  max_calls_per_session: 5\n  on_exceed: block\n');
+      const metaEval = evaluateHookEvent(
+        makeEvent({ sessionId: 'meta-turn-sess', toolName: 'update_focus', actionType: 'other', target: '' }),
+        turnCfg,
+        {
+          recentEvents: [],
+          sessionSpentUsd: 0.01,
+          sessionAlreadyWarned: false,
+          sessionCallCount: 8,
+          sessionOperationalCallCount: 2,
+        },
+      );
+      expect(metaEval.decision).toBe('allow');
+      expect(metaEval.alerts).toHaveLength(0);
+
+      // Even a real call stays allowed because operational calls = 2 < 5
+      const realEval = evaluateHookEvent(
+        makeEvent({ sessionId: 'meta-turn-sess', toolName: 'run_command', actionType: 'shell', target: 'echo ok' }),
+        turnCfg,
+        {
+          recentEvents: [],
+          sessionSpentUsd: 0.01,
+          sessionAlreadyWarned: false,
+          sessionCallCount: 8,
+          sessionOperationalCallCount: 2,
+        },
+      );
+      expect(realEval.decision).toBe('allow');
+
+      // Turn warn deduplication across session extend
+      expect(repo.hasTurnWarnForLimit('meta-turn-sess', 100)).toBe(false);
+      repo.recordPreToolEvent(
+        makeEvent({ sessionId: 'meta-turn-sess', toolName: 'run_command', actionType: 'shell', target: 'echo warn' }),
+        {
+          decision: 'warn',
+          alerts: [
+            {
+              type: 'turn_limit_warn',
+              severity: 'warn',
+              ruleId: 'budget-turn-limit-warning',
+              title: 'Session turn limit warning',
+              message: 'warn 80/100',
+              metadata: { calls: 80, maxCalls: 100 },
+            },
+          ],
+          estimatedInputTokens: 100,
+          estimatedOutputTokens: 10,
+          estimatedCostUsd: 0.001,
+        },
+        'w1',
+        5,
+        2,
+      );
+      expect(repo.hasTurnWarnForLimit('meta-turn-sess', 100)).toBe(true);
+      // Extending limit to 200 allows a fresh 80% warning once at 160/200
+      expect(repo.hasTurnWarnForLimit('meta-turn-sess', 200)).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('8. resolves official Antigravity sidebar titles (and subagent parent titles) from conversation_summaries.db', () => {
+    const dir = makeTempDir();
+    const summariesPath = path.join(dir, 'conversation_summaries.db');
+    const agDb = new DatabaseSync(summariesPath);
+    agDb.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        parent_conversation_id TEXT NOT NULL DEFAULT ''
+      );
+      INSERT INTO conversation_summaries (conversation_id, title, parent_conversation_id) VALUES
+        ('conv-main-1', 'Playbook Lessons Implementation Continuation', ''),
+        ('conv-sub-1', '', 'conv-main-1');
+    `);
+    agDb.close();
+
+    expect(lookupAntigravityConversationTitle('conv-main-1', summariesPath)).toBe(
+      'Playbook Lessons Implementation Continuation',
+    );
+    expect(lookupAntigravityConversationTitle('conv-sub-1', summariesPath)).toBe(
+      '↳ Playbook Lessons Implementation Continuation',
+    );
+
+    const enriched = enrichSessionsWithAntigravityTitles(
+      [
+        { id: 'conv-main-1', agent: 'antigravity', title: '@[conversation:"old"] raw prompt' },
+        { id: 'conv-sub-1', agent: 'antigravity', title: null },
+        { id: 'claude-1', agent: 'claude-code', title: 'Fix auth bug' },
+      ],
+      summariesPath,
+    );
+    expect(enriched[0]?.title).toBe('Playbook Lessons Implementation Continuation');
+    expect(enriched[1]?.title).toBe('↳ Playbook Lessons Implementation Continuation');
+    expect(enriched[2]?.title).toBe('Fix auth bug');
   });
 });

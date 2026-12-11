@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  isBookkeepingOrMetaTool,
   sanitizeSessionTitle,
   type ActionType,
   type Decision,
@@ -156,6 +157,51 @@ export class HookGuardRepository {
       .prepare('SELECT 1 FROM alerts WHERE session_id = ? AND type = ? LIMIT 1')
       .get(sessionId, type);
     return Boolean(row);
+  }
+
+  /**
+   * Counts non-bookkeeping pre-tool calls in a session so UI/meta tools
+   * (update_focus, update_steps, TodoWrite, etc.) do not consume max_calls_per_session.
+   */
+  getOperationalCallCount(sessionId: string): number {
+    const rows = this.db
+      .prepare(
+        `SELECT tool_name, action_type, target FROM tool_events WHERE session_id = ? AND phase = 'pre'`,
+      )
+      .all(sessionId) as Array<{ tool_name: string; action_type: string; target: string }>;
+
+    let count = 0;
+    for (const row of rows) {
+      if (!isBookkeepingOrMetaTool(row.tool_name, row.action_type, row.target)) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  /**
+   * Returns true if a turn_limit_warn alert was already emitted for this session
+   * at or above the current effective maxCalls limit (prevents repeat spam after session extend).
+   */
+  hasTurnWarnForLimit(sessionId: string, maxCallsLimit: number): boolean {
+    const rows = this.db
+      .prepare(
+        `SELECT metadata_json FROM alerts WHERE session_id = ? AND type = 'turn_limit_warn' ORDER BY id DESC LIMIT 10`,
+      )
+      .all(sessionId) as Array<{ metadata_json: string | null }>;
+
+    for (const row of rows) {
+      if (!row.metadata_json) return true;
+      try {
+        const meta = JSON.parse(row.metadata_json) as { maxCalls?: unknown };
+        if (typeof meta.maxCalls === 'number' && meta.maxCalls >= maxCallsLimit) {
+          return true;
+        }
+      } catch {
+        return true;
+      }
+    }
+    return false;
   }
 
   getDailySpendUsd(startOfDayMs: number): number {
@@ -363,11 +409,16 @@ export class HookGuardRepository {
             ? 'budget_warned'
             : existing.status;
 
+        const titleUpdateSql =
+          event.sessionTitleAuthoritative && sessionTitle
+            ? 'title = ?,'
+            : "title = CASE WHEN title IS NULL OR title = '' THEN COALESCE(?, title) ELSE title END,";
+
         this.db
           .prepare(`
             UPDATE sessions
             SET
-              title = CASE WHEN title IS NULL OR title = '' THEN COALESCE(?, title) ELSE title END,
+              ${titleUpdateSql}
               project_id = COALESCE(project_id, ?),
               model_name = COALESCE(?, model_name),
               status = ?,
@@ -502,11 +553,16 @@ export class HookGuardRepository {
       } else if (exactUsage?.replaceSessionTotals) {
         // First exact usage ingestion for a session that previously accumulated estimates:
         // replace estimated totals with exact cumulative totals to avoid double-counting.
+        const titleUpdateSql =
+          event.sessionTitleAuthoritative && sessionTitle
+            ? 'title = ?,'
+            : "title = CASE WHEN title IS NULL OR title = '' THEN COALESCE(?, title) ELSE title END,";
+
         this.db
           .prepare(`
             UPDATE sessions
             SET
-              title = CASE WHEN title IS NULL OR title = '' THEN COALESCE(?, title) ELSE title END,
+              ${titleUpdateSql}
               project_id = COALESCE(project_id, ?),
               estimated_input_tokens = ?,
               estimated_cached_tokens = ?,
@@ -529,11 +585,16 @@ export class HookGuardRepository {
             event.sessionId,
           );
       } else {
+        const titleUpdateSql =
+          event.sessionTitleAuthoritative && sessionTitle
+            ? 'title = ?,'
+            : "title = CASE WHEN title IS NULL OR title = '' THEN COALESCE(?, title) ELSE title END,";
+
         this.db
           .prepare(`
             UPDATE sessions
             SET
-              title = CASE WHEN title IS NULL OR title = '' THEN COALESCE(?, title) ELSE title END,
+              ${titleUpdateSql}
               project_id = COALESCE(project_id, ?),
               estimated_input_tokens = estimated_input_tokens + ?,
               estimated_cached_tokens = estimated_cached_tokens + ?,

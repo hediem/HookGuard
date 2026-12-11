@@ -19,6 +19,7 @@ import {
   type SessionRecord,
   type ToolEventRecord,
 } from '../storage/repository.js';
+import { enrichSessionsWithAntigravityTitles } from '../utils/antigravity-titles.js';
 
 export interface DashboardServerOptions {
   host: string;
@@ -251,7 +252,7 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
               options.configPath,
             );
             const overview = streamRepo.getOverviewStats();
-            const sessions = streamRepo.listSessions(50);
+            const sessions = enrichSessionsWithAntigravityTitles(streamRepo.listSessions(50));
             const projects = streamRepo.listProjectRollups(20);
             const alerts = streamRepo.listAlerts({ limit: 100 });
             const blockedEvents = streamRepo.listToolEvents({ decision: 'block', limit: 30 });
@@ -350,7 +351,9 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
 
           if (pathname === '/api/sessions' && req.method === 'GET') {
             const limit = Number(url.searchParams.get('limit') ?? '50');
-            sendJson(res, 200, { sessions: repo.listSessions(limit) });
+            sendJson(res, 200, {
+              sessions: enrichSessionsWithAntigravityTitles(repo.listSessions(limit)),
+            });
             return;
           }
 
@@ -384,11 +387,12 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
           const exportMatch = /^\/api\/sessions\/([^/]+)\/export$/.exec(pathname);
           if (exportMatch && req.method === 'GET') {
             const sessionId = decodeURIComponent(exportMatch[1]);
-            const session = repo.getSession(sessionId);
-            if (!session) {
+            const rawSession = repo.getSession(sessionId);
+            if (!rawSession) {
               sendJson(res, 404, { error: `Session "${sessionId}" not found.` });
               return;
             }
+            const session = enrichSessionsWithAntigravityTitles([rawSession])[0];
             const events = repo.listToolEvents({ sessionId, limit: 500 });
             const alerts = repo.listAlerts({ sessionId, limit: 200 });
             const format = url.searchParams.get('format') ?? 'md';

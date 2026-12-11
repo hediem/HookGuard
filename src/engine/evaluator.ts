@@ -1,4 +1,10 @@
-import type { Decision, EvaluationAlert, EvaluationResult, NormalizedHookEvent } from '../adapters/types.js';
+import {
+  isBookkeepingOrMetaTool,
+  type Decision,
+  type EvaluationAlert,
+  type EvaluationResult,
+  type NormalizedHookEvent,
+} from '../adapters/types.js';
 import { resolveEffectiveRules } from '../config/defaults.js';
 import type { HookGuardConfig } from '../config/schema.js';
 import { evaluateBloatDetection } from './bloat-detector.js';
@@ -20,6 +26,7 @@ export interface EvaluationContext {
   sessionSpentUsd: number;
   sessionAlreadyWarned: boolean;
   sessionCallCount?: number;
+  sessionOperationalCallCount?: number;
   sessionTotalTokens?: number;
   sessionTurnAlreadyWarned?: boolean;
   dailySpentUsd?: number;
@@ -158,17 +165,20 @@ export function evaluateHookEvent(
     applyCandidate(budgetResult.decision, budgetResult.reason, budgetResult.alert?.ruleId);
   }
 
-  // 6. Session turn/call count budget check
-  const turnResult = evaluateTurnBudget(
-    sessionCallCount,
-    config.budget,
-    context.sessionTurnAlreadyWarned ?? false,
-  );
-  if (turnResult.alert) {
-    alerts.push(turnResult.alert);
-  }
-  if (turnResult.decision && turnResult.reason) {
-    applyCandidate(turnResult.decision, turnResult.reason, turnResult.alert?.ruleId);
+  // 6. Session turn/call count budget check (exclude UI/meta/bookkeeping tools)
+  if (!isBookkeepingOrMetaTool(event.toolName, event.actionType, event.target)) {
+    const turnCallCount = context.sessionOperationalCallCount ?? sessionCallCount;
+    const turnResult = evaluateTurnBudget(
+      turnCallCount,
+      config.budget,
+      context.sessionTurnAlreadyWarned ?? false,
+    );
+    if (turnResult.alert) {
+      alerts.push(turnResult.alert);
+    }
+    if (turnResult.decision && turnResult.reason) {
+      applyCandidate(turnResult.decision, turnResult.reason, turnResult.alert?.ruleId);
+    }
   }
 
   // 7. Daily & Project aggregate budget caps

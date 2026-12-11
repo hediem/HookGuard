@@ -14,6 +14,7 @@ import {
 } from '../engine/usage-ingestor.js';
 import { openDatabase } from '../storage/db.js';
 import { HookGuardRepository } from '../storage/repository.js';
+import { lookupAntigravityConversationTitle } from '../utils/antigravity-titles.js';
 import { dispatchWebhookNotification } from '../utils/notifier.js';
 import { readStdinJson } from '../utils/stdin.js';
 
@@ -48,6 +49,13 @@ export async function runLogCommand(options: LogCommandOptions = {}): Promise<vo
   try {
     const repo = new HookGuardRepository(db);
     const existingSession = repo.getSession(event.sessionId);
+    if (event.agent === 'antigravity') {
+      const officialTitle = lookupAntigravityConversationTitle(event.sessionId);
+      if (officialTitle) {
+        event.sessionTitle = officialTitle;
+        event.sessionTitleAuthoritative = true;
+      }
+    }
     if (!event.sessionTitle && event.transcriptPath && !existingSession?.title) {
       event.sessionTitle = parseSessionTitleFromJsonl(event.transcriptPath);
     }
