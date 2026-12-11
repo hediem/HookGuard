@@ -98,10 +98,16 @@ Or run directly with `npx`:
 npx hookguard-cli init
 ```
 
-HookGuard also ships a native **Claude Plugin** manifest (`.claude-plugin/plugin.json` + `hooks/hooks.json`) and an **Agent Skill** (`skills/hookguard/SKILL.md`):
+### Install as a Claude Code Plugin or Agent Skill
+
+HookGuard also ships a native **Claude Code Plugin** manifest (`.claude-plugin/plugin.json` + `hooks/hooks.json`) and an **Agent Skill** (`skills/hookguard/SKILL.md`):
 
 ```bash
+# Install the HookGuard Agent Skill (Claude Code, Codex, Cursor, Gemini CLI, OpenCode)
 npx skills add hediem/HookGuard
+
+# Or load locally as a Claude Code plugin after installing hookguard-cli
+claude --plugin-dir ./HookGuard
 ```
 
 ### Install & Build from Source
