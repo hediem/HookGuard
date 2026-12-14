@@ -506,6 +506,13 @@ budget:
     default_input_cost_per_1m: 3.0
     default_output_cost_per_1m: 15.0
 
+context_advisor:
+  enabled: true
+  warn_tokens: 140000
+  critical_tokens: 200000
+  cooldown_tokens: 40000
+  fallback_warn_calls: 80
+
 ui:
   host: "127.0.0.1"
   port: 4317

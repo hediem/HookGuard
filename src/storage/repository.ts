@@ -32,10 +32,24 @@ export interface SessionRecord {
   budget_limit_usd: number;
   extra_calls?: number;
   extra_budget_usd?: number;
+  active_context_tokens?: number;
+  compact_count?: number;
+  last_compact_warn_tokens?: number;
+  last_compact_marker?: string | null;
+  transcript_path?: string | null;
+  is_subagent?: number;
+  parent_session_id?: string | null;
   usage_source?: string;
   usage_watermark_json?: string | null;
   started_at: number;
   updated_at: number;
+}
+
+export interface SessionContextStateUpdate {
+  activeContextTokens: number;
+  compactCount: number;
+  lastCompactWarnTokens: number;
+  lastCompactMarker: string | null;
 }
 
 export interface ProjectRollup {
@@ -401,6 +415,24 @@ export class HookGuardRepository {
     return Boolean(row);
   }
 
+  getDailyExtraBudgetUsd(startOfDayMs: number): number {
+    const row = this.db
+      .prepare(
+        'SELECT COALESCE(SUM(extra_budget_usd), 0.0) AS total FROM sessions WHERE updated_at >= ? AND COALESCE(extra_budget_usd, 0.0) > 0',
+      )
+      .get(startOfDayMs) as { total: number };
+    return Number((row?.total ?? 0).toFixed(6));
+  }
+
+  getProjectExtraBudgetUsd(projectId: string): number {
+    const row = this.db
+      .prepare(
+        'SELECT COALESCE(SUM(extra_budget_usd), 0.0) AS total FROM sessions WHERE COALESCE(project_id, workspace_path) = ? AND COALESCE(extra_budget_usd, 0.0) > 0',
+      )
+      .get(projectId) as { total: number };
+    return Number((row?.total ?? 0).toFixed(6));
+  }
+
   getProjectSpendUsd(projectId: string): number {
     const row = this.db
       .prepare(
@@ -693,6 +725,7 @@ export class HookGuardRepository {
     normalizedHash: string,
     budgetLimitUsd: number,
     latencyMs: number,
+    contextState?: SessionContextStateUpdate,
   ): void {
     const now = event.timestamp;
     const projectId = resolveProjectId(event.cwd);
@@ -707,10 +740,17 @@ export class HookGuardRepository {
       (a) => a.type === 'budget_exceeded' || a.type === 'turn_limit_exceeded',
     );
     const hasBudgetWarn = result.alerts.some((a) => a.type === 'budget_warn');
+    const stepTokens = result.estimatedInputTokens + result.estimatedOutputTokens;
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const existing = this.getSession(event.sessionId);
+      const isExactSession = existing?.usage_source === 'exact';
+      const preInputDelta = isExactSession ? 0 : result.estimatedInputTokens;
+      const preCachedDelta = isExactSession ? 0 : (result.estimatedCachedTokens ?? 0);
+      const preOutputDelta = isExactSession ? 0 : result.estimatedOutputTokens;
+      const preCostDelta = isExactSession ? 0 : result.estimatedCostUsd;
+
       if (!existing) {
         const initialStatus = hasBudgetExceeded
           ? 'budget_exceeded'
@@ -724,8 +764,9 @@ export class HookGuardRepository {
               id, title, agent, workspace_path, project_id, model_name, status,
               total_calls, blocked_calls, warned_calls, loop_alerts,
               estimated_input_tokens, estimated_cached_tokens, estimated_output_tokens, estimated_cost_usd,
-              budget_limit_usd, started_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              budget_limit_usd, active_context_tokens, compact_count, last_compact_warn_tokens, last_compact_marker,
+              transcript_path, is_subagent, parent_session_id, started_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `)
           .run(
             event.sessionId,
@@ -743,20 +784,43 @@ export class HookGuardRepository {
             result.estimatedOutputTokens,
             result.estimatedCostUsd,
             budgetLimitUsd,
+            contextState ? contextState.activeContextTokens : stepTokens,
+            contextState?.compactCount ?? 0,
+            contextState?.lastCompactWarnTokens ?? 0,
+            contextState?.lastCompactMarker ?? null,
+            event.transcriptPath ?? null,
+            event.isSubagent ? 1 : 0,
+            event.parentSessionId ?? null,
             now,
             now,
           );
       } else {
         const nextStatus = hasBudgetExceeded
           ? 'budget_exceeded'
-          : hasBudgetWarn && existing.status === 'active'
+          : hasBudgetWarn
             ? 'budget_warned'
-            : existing.status;
+            : existing.status === 'budget_exceeded' || existing.status === 'budget_warned'
+              ? 'active'
+              : existing.status;
 
         const titleUpdateSql =
           event.sessionTitleAuthoritative && sessionTitle
             ? 'title = ?,'
             : "title = CASE WHEN title IS NULL OR title = '' THEN COALESCE(?, title) ELSE title END,";
+
+        const nextActiveTokens = contextState
+          ? contextState.activeContextTokens
+          : (existing.active_context_tokens ?? 0) + stepTokens;
+        const nextCompactCount = contextState
+          ? contextState.compactCount
+          : (existing.compact_count ?? 0);
+        const nextLastWarnTokens = contextState
+          ? contextState.lastCompactWarnTokens
+          : (existing.last_compact_warn_tokens ?? 0);
+        const nextCompactMarker =
+          contextState !== undefined
+            ? contextState.lastCompactMarker
+            : (existing.last_compact_marker ?? null);
 
         this.db
           .prepare(`
@@ -775,6 +839,13 @@ export class HookGuardRepository {
               estimated_output_tokens = estimated_output_tokens + ?,
               estimated_cost_usd = estimated_cost_usd + ?,
               budget_limit_usd = ?,
+              active_context_tokens = ?,
+              compact_count = ?,
+              last_compact_warn_tokens = ?,
+              last_compact_marker = ?,
+              transcript_path = COALESCE(?, transcript_path),
+              is_subagent = CASE WHEN ? = 1 THEN 1 ELSE COALESCE(is_subagent, 0) END,
+              parent_session_id = COALESCE(?, parent_session_id),
               updated_at = ?
             WHERE id = ?
           `)
@@ -786,11 +857,18 @@ export class HookGuardRepository {
             blockedInc,
             warnedInc,
             loopInc,
-            result.estimatedInputTokens,
-            result.estimatedCachedTokens ?? 0,
-            result.estimatedOutputTokens,
-            result.estimatedCostUsd,
+            preInputDelta,
+            preCachedDelta,
+            preOutputDelta,
+            preCostDelta,
             budgetLimitUsd,
+            nextActiveTokens,
+            nextCompactCount,
+            nextLastWarnTokens,
+            nextCompactMarker,
+            event.transcriptPath ?? null,
+            event.isSubagent ? 1 : 0,
+            event.parentSessionId ?? null,
             now,
             event.sessionId,
           );
@@ -814,8 +892,8 @@ export class HookGuardRepository {
           result.decision,
           result.matchedRuleId ?? null,
           result.reason ?? null,
-          result.estimatedInputTokens + (result.estimatedCachedTokens ?? 0) + result.estimatedOutputTokens,
-          result.estimatedCostUsd,
+          preInputDelta + preCachedDelta + preOutputDelta,
+          preCostDelta,
           latencyMs,
           result.decision === 'block' ? now : null,
           now,
@@ -859,10 +937,12 @@ export class HookGuardRepository {
     budgetLimitUsd: number,
     exactUsage?: { watermarkJson: string; replaceSessionTotals?: boolean },
     postAlerts: EvaluationAlert[] = [],
+    contextState?: SessionContextStateUpdate,
   ): void {
     const now = event.timestamp;
     const projectId = resolveProjectId(event.cwd);
     const sessionTitle = sanitizeSessionTitle(event.sessionTitle) ?? null;
+    const stepTokens = costEstimate.inputTokens + costEstimate.outputTokens;
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -874,8 +954,9 @@ export class HookGuardRepository {
               id, title, agent, workspace_path, project_id, model_name, status,
               total_calls, blocked_calls, warned_calls, loop_alerts,
               estimated_input_tokens, estimated_cached_tokens, estimated_output_tokens, estimated_cost_usd,
-              budget_limit_usd, usage_source, usage_watermark_json, started_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 'active', 0, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              budget_limit_usd, active_context_tokens, compact_count, last_compact_warn_tokens, last_compact_marker,
+              transcript_path, is_subagent, parent_session_id, usage_source, usage_watermark_json, started_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 'active', 0, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `)
           .run(
             event.sessionId,
@@ -889,6 +970,13 @@ export class HookGuardRepository {
             costEstimate.outputTokens,
             costEstimate.costUsd,
             budgetLimitUsd,
+            contextState ? contextState.activeContextTokens : stepTokens,
+            contextState?.compactCount ?? 0,
+            contextState?.lastCompactWarnTokens ?? 0,
+            contextState?.lastCompactMarker ?? null,
+            event.transcriptPath ?? null,
+            event.isSubagent ? 1 : 0,
+            event.parentSessionId ?? null,
             exactUsage ? 'exact' : 'estimated',
             exactUsage?.watermarkJson ?? null,
             now,
@@ -902,6 +990,20 @@ export class HookGuardRepository {
             ? 'title = ?,'
             : "title = CASE WHEN title IS NULL OR title = '' THEN COALESCE(?, title) ELSE title END,";
 
+        const nextActiveTokens = contextState
+          ? contextState.activeContextTokens
+          : costEstimate.inputTokens + costEstimate.cachedInputTokens;
+        const nextCompactCount = contextState
+          ? contextState.compactCount
+          : (existing.compact_count ?? 0);
+        const nextLastWarnTokens = contextState
+          ? contextState.lastCompactWarnTokens
+          : (existing.last_compact_warn_tokens ?? 0);
+        const nextCompactMarker =
+          contextState !== undefined
+            ? contextState.lastCompactMarker
+            : (existing.last_compact_marker ?? null);
+
         this.db
           .prepare(`
             UPDATE sessions
@@ -912,6 +1014,13 @@ export class HookGuardRepository {
               estimated_cached_tokens = ?,
               estimated_output_tokens = ?,
               estimated_cost_usd = ?,
+              active_context_tokens = ?,
+              compact_count = ?,
+              last_compact_warn_tokens = ?,
+              last_compact_marker = ?,
+              transcript_path = COALESCE(?, transcript_path),
+              is_subagent = CASE WHEN ? = 1 THEN 1 ELSE COALESCE(is_subagent, 0) END,
+              parent_session_id = COALESCE(?, parent_session_id),
               usage_source = 'exact',
               usage_watermark_json = ?,
               updated_at = ?
@@ -924,6 +1033,13 @@ export class HookGuardRepository {
             costEstimate.cachedInputTokens,
             costEstimate.outputTokens,
             costEstimate.costUsd,
+            nextActiveTokens,
+            nextCompactCount,
+            nextLastWarnTokens,
+            nextCompactMarker,
+            event.transcriptPath ?? null,
+            event.isSubagent ? 1 : 0,
+            event.parentSessionId ?? null,
             exactUsage.watermarkJson,
             now,
             event.sessionId,
@@ -933,6 +1049,20 @@ export class HookGuardRepository {
           event.sessionTitleAuthoritative && sessionTitle
             ? 'title = ?,'
             : "title = CASE WHEN title IS NULL OR title = '' THEN COALESCE(?, title) ELSE title END,";
+
+        const nextActiveTokens = contextState
+          ? contextState.activeContextTokens
+          : (existing.active_context_tokens ?? 0) + stepTokens;
+        const nextCompactCount = contextState
+          ? contextState.compactCount
+          : (existing.compact_count ?? 0);
+        const nextLastWarnTokens = contextState
+          ? contextState.lastCompactWarnTokens
+          : (existing.last_compact_warn_tokens ?? 0);
+        const nextCompactMarker =
+          contextState !== undefined
+            ? contextState.lastCompactMarker
+            : (existing.last_compact_marker ?? null);
 
         this.db
           .prepare(`
@@ -944,6 +1074,13 @@ export class HookGuardRepository {
               estimated_cached_tokens = estimated_cached_tokens + ?,
               estimated_output_tokens = estimated_output_tokens + ?,
               estimated_cost_usd = estimated_cost_usd + ?,
+              active_context_tokens = ?,
+              compact_count = ?,
+              last_compact_warn_tokens = ?,
+              last_compact_marker = ?,
+              transcript_path = COALESCE(?, transcript_path),
+              is_subagent = CASE WHEN ? = 1 THEN 1 ELSE COALESCE(is_subagent, 0) END,
+              parent_session_id = COALESCE(?, parent_session_id),
               usage_source = CASE WHEN ? IS NOT NULL THEN 'exact' ELSE usage_source END,
               usage_watermark_json = COALESCE(?, usage_watermark_json),
               updated_at = ?
@@ -956,6 +1093,13 @@ export class HookGuardRepository {
             costEstimate.cachedInputTokens,
             costEstimate.outputTokens,
             costEstimate.costUsd,
+            nextActiveTokens,
+            nextCompactCount,
+            nextLastWarnTokens,
+            nextCompactMarker,
+            event.transcriptPath ?? null,
+            event.isSubagent ? 1 : 0,
+            event.parentSessionId ?? null,
             exactUsage?.watermarkJson ?? null,
             exactUsage?.watermarkJson ?? null,
             now,
@@ -964,12 +1108,15 @@ export class HookGuardRepository {
       }
 
       // Correlate with matching pre-tool event to attach error status and release concurrency slot
+      const eventCostSetSql = exactUsage?.replaceSessionTotals
+        ? 'estimated_tokens = ?, estimated_cost_usd = ?'
+        : 'estimated_tokens = estimated_tokens + ?, estimated_cost_usd = estimated_cost_usd + ?';
       let updated = 0;
       if (event.toolCallId) {
         const res = this.db
           .prepare(`
             UPDATE tool_events
-            SET is_error = ?, error_summary = ?, estimated_tokens = estimated_tokens + ?, estimated_cost_usd = estimated_cost_usd + ?, completed_at = ?
+            SET is_error = ?, error_summary = ?, ${eventCostSetSql}, completed_at = ?
             WHERE session_id = ? AND tool_call_id = ? AND phase = 'pre'
           `)
           .run(
@@ -999,7 +1146,7 @@ export class HookGuardRepository {
           this.db
             .prepare(`
               UPDATE tool_events
-              SET is_error = ?, error_summary = ?, estimated_tokens = estimated_tokens + ?, estimated_cost_usd = estimated_cost_usd + ?, completed_at = ?
+              SET is_error = ?, error_summary = ?, ${eventCostSetSql}, completed_at = ?
               WHERE id = ?
             `)
             .run(
@@ -1062,6 +1209,149 @@ export class HookGuardRepository {
       this.db.exec('ROLLBACK');
       throw err;
     }
+  }
+
+  recordContextAdvisorState(options: {
+    sessionId: string;
+    agent: string;
+    cwd: string;
+    title?: string | null;
+    titleAuthoritative?: boolean;
+    modelName?: string | null;
+    transcriptPath?: string | null;
+    isSubagent?: boolean;
+    parentSessionId?: string | null;
+    budgetLimitUsd: number;
+    contextState: SessionContextStateUpdate;
+    alert?: EvaluationAlert;
+    now?: number;
+  }): void {
+    const now = options.now ?? Date.now();
+    const projectId = resolveProjectId(options.cwd);
+    const sessionTitle = sanitizeSessionTitle(options.title) ?? null;
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const existing = this.getSession(options.sessionId);
+      if (!existing) {
+        this.db
+          .prepare(`
+            INSERT INTO sessions (
+              id, title, agent, workspace_path, project_id, model_name, status,
+              total_calls, blocked_calls, warned_calls, loop_alerts,
+              estimated_input_tokens, estimated_cached_tokens, estimated_output_tokens, estimated_cost_usd,
+              budget_limit_usd, active_context_tokens, compact_count, last_compact_warn_tokens, last_compact_marker,
+              transcript_path, is_subagent, parent_session_id, started_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 'active', 0, 0, 0, 0, 0, 0, 0, 0.0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `)
+          .run(
+            options.sessionId,
+            sessionTitle,
+            options.agent,
+            options.cwd,
+            projectId,
+            options.modelName ?? null,
+            options.budgetLimitUsd,
+            options.contextState.activeContextTokens,
+            options.contextState.compactCount,
+            options.contextState.lastCompactWarnTokens,
+            options.contextState.lastCompactMarker,
+            options.transcriptPath ?? null,
+            options.isSubagent ? 1 : 0,
+            options.parentSessionId ?? null,
+            now,
+            now,
+          );
+      } else {
+        const titleUpdateSql =
+          options.titleAuthoritative && sessionTitle
+            ? 'title = ?,'
+            : "title = CASE WHEN title IS NULL OR title = '' THEN COALESCE(?, title) ELSE title END,";
+
+        this.db
+          .prepare(`
+            UPDATE sessions
+            SET
+              ${titleUpdateSql}
+              project_id = COALESCE(project_id, ?),
+              model_name = COALESCE(?, model_name),
+              active_context_tokens = ?,
+              compact_count = ?,
+              last_compact_warn_tokens = ?,
+              last_compact_marker = ?,
+              transcript_path = COALESCE(?, transcript_path),
+              is_subagent = CASE WHEN ? = 1 THEN 1 ELSE COALESCE(is_subagent, 0) END,
+              parent_session_id = COALESCE(?, parent_session_id),
+              updated_at = ?
+            WHERE id = ?
+          `)
+          .run(
+            sessionTitle,
+            projectId,
+            options.modelName ?? null,
+            options.contextState.activeContextTokens,
+            options.contextState.compactCount,
+            options.contextState.lastCompactWarnTokens,
+            options.contextState.lastCompactMarker,
+            options.transcriptPath ?? null,
+            options.isSubagent ? 1 : 0,
+            options.parentSessionId ?? null,
+            now,
+            options.sessionId,
+          );
+      }
+
+      if (options.alert) {
+        this.db
+          .prepare(`
+            INSERT INTO alerts (
+              session_id, tool_event_id, type, severity, rule_id, title, message, metadata_json, created_at
+            ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?)
+          `)
+          .run(
+            options.sessionId,
+            options.alert.type,
+            options.alert.severity,
+            options.alert.ruleId ?? null,
+            options.alert.title,
+            options.alert.message,
+            options.alert.metadata ? JSON.stringify(options.alert.metadata) : null,
+            now,
+          );
+      }
+
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  syncSessionContextState(
+    sessionId: string,
+    contextState: SessionContextStateUpdate,
+    transcriptPath?: string | null,
+  ): boolean {
+    const res = this.db
+      .prepare(`
+        UPDATE sessions
+        SET
+          active_context_tokens = ?,
+          compact_count = ?,
+          last_compact_warn_tokens = ?,
+          last_compact_marker = ?,
+          transcript_path = COALESCE(?, transcript_path)
+        WHERE id = ?
+      `)
+      .run(
+        contextState.activeContextTokens,
+        contextState.compactCount,
+        contextState.lastCompactWarnTokens,
+        contextState.lastCompactMarker,
+        transcriptPath ?? null,
+        sessionId,
+      );
+    return Number(res.changes) > 0;
   }
 
   createAllowOnceGrant(options: {

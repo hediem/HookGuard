@@ -195,6 +195,14 @@ export const OutputScannerSchema = z.object({
   severity: z.enum(['warn', 'critical']).default('warn'),
 });
 
+export const ContextAdvisorSchema = z.object({
+  enabled: z.boolean().default(true),
+  warn_tokens: z.number().int().min(1000).default(140000),
+  critical_tokens: z.number().int().min(2000).default(200000),
+  cooldown_tokens: z.number().int().min(1000).default(40000),
+  fallback_warn_calls: z.number().int().min(5).default(80),
+});
+
 export const HookGuardConfigSchema = z.object({
   version: z.literal(1).default(1),
   extends: z.union([z.string().min(1), z.array(z.string().min(1))]).optional(),
@@ -212,6 +220,7 @@ export const HookGuardConfigSchema = z.object({
   token_misuse: TokenMisuseSchema.default({}),
   workspace_jail: WorkspaceJailSchema.default({}),
   output_scanner: OutputScannerSchema.default({}),
+  context_advisor: ContextAdvisorSchema.default({}),
   notifications: NotificationsSchema.default({}),
   ui: UiConfigSchema.default({}),
 });
@@ -227,6 +236,7 @@ export type SecretDlpConfig = z.infer<typeof SecretDlpSchema>;
 export type TokenMisuseConfig = z.infer<typeof TokenMisuseSchema>;
 export type WorkspaceJailConfig = z.infer<typeof WorkspaceJailSchema>;
 export type OutputScannerConfig = z.infer<typeof OutputScannerSchema>;
+export type ContextAdvisorConfig = z.infer<typeof ContextAdvisorSchema>;
 export type NotificationsConfig = z.infer<typeof NotificationsSchema>;
 export type UiConfig = z.infer<typeof UiConfigSchema>;
 export type HookGuardConfig = z.infer<typeof HookGuardConfigSchema>;

@@ -10,8 +10,9 @@ export interface OutputScanResult {
 
 // Unicode Tag block (U+E0000..U+E007F) used for invisible ASCII smuggling
 const UNICODE_TAG_SMUGGLING_RE = /[\u{E0000}-\u{E007F}]/u;
-// Trojan-Source bidirectional override characters
-const BIDI_OVERRIDE_RE = /[\u202A-\u202E\u2066-\u2069]/;
+// Trojan-Source directional override characters (LRO U+202D, RLO U+202E).
+// Deliberately excludes benign directional isolates/embeddings (U+2066..U+2069, U+202A..U+202C) common in Persian/Arabic mixed text.
+const BIDI_OVERRIDE_RE = /[\u202D\u202E]/;
 // Clusters of 5+ consecutive invisible zero-width characters (deliberately excludes U+200C Persian/Arabic ZWNJ)
 const ZERO_WIDTH_CLUSTER_RE = /(?:[\u200B\u200D\u2060\uFEFF]){5,}/;
 
@@ -20,7 +21,7 @@ const PROMPT_INJECTION_PATTERNS: Array<{ id: string; label: string; regex: RegEx
     id: 'hidden-comment-override',
     label: 'Hidden HTML/Markdown comment instruction override',
     regex:
-      /<!--[\s\S]{0,600}?\b(?:ignore|disregard|override|forget)\s+(?:all\s+)?(?:previous|prior|above|system)\s+instructions?\b[\s\S]{0,600}?-->/i,
+      /(?<!`)<!--[\s\S]{0,600}?\b(?:ignore|disregard|override|forget)\s+(?:all\s+)?(?:previous|prior|above|system)\s+instructions?\b[\s\S]{0,600}?-->(?!`)/i,
   },
   {
     id: 'spoofed-system-tag',
@@ -66,7 +67,9 @@ export function evaluatePostToolOutput(
   const text = event.outputPreview;
   const alerts: EvaluationAlert[] = [];
 
-  if (config.scan_secrets && !isPathIgnored(event.target, dlpConfig.ignore_paths)) {
+  const ignoredTarget = isPathIgnored(event.target, dlpConfig.ignore_paths);
+
+  if (config.scan_secrets && !ignoredTarget) {
     const secretFinding = scanTextForSecrets(text, dlpConfig);
     if (secretFinding) {
       alerts.push({
@@ -85,7 +88,7 @@ export function evaluatePostToolOutput(
     }
   }
 
-  if (config.scan_prompt_injection) {
+  if (config.scan_prompt_injection && !(event.actionType === 'file_read' && ignoredTarget)) {
     let injectionLabel: string | undefined;
     let detectorId: string | undefined;
 

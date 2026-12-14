@@ -1,5 +1,6 @@
 import {
   classifyToolAction,
+  detectSubagentInfo,
   extractPayloadSessionTitle,
   extractToolOutputPreview,
   sanitizeSessionTitle,
@@ -44,18 +45,25 @@ export const antigravityAdapter: HookAdapter = {
 
     const { actionType, target, contentPreview } = classifyToolAction(toolName, args);
 
-    const workspacePaths = Array.isArray(payload.workspacePaths) ? payload.workspacePaths : [];
+    const workspacePaths = Array.isArray(payload.workspacePaths)
+      ? payload.workspacePaths.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+      : [];
     const cwd =
       typeof payload.cwd === 'string' && payload.cwd.length > 0
         ? payload.cwd
-        : typeof workspacePaths[0] === 'string'
+        : workspacePaths[0]
           ? workspacePaths[0]
           : process.cwd();
 
     const modelName =
       typeof payload.modelName === 'string' ? payload.modelName : undefined;
+    const transcriptPath =
+      typeof payload.transcriptPath === 'string' && payload.transcriptPath.length > 0
+        ? payload.transcriptPath
+        : undefined;
     const sessionTitle =
       sanitizeSessionTitle(payload.lastUserInput) ?? extractPayloadSessionTitle(payload);
+    const subagentInfo = detectSubagentInfo(payload, transcriptPath);
 
     const rawInputChars = JSON.stringify(args).length;
     const errorStr = typeof payload.error === 'string' ? payload.error.trim() : '';
@@ -68,13 +76,17 @@ export const antigravityAdapter: HookAdapter = {
       phase,
       sessionId,
       sessionTitle,
+      isSubagent: subagentInfo.isSubagent || undefined,
+      parentSessionId: subagentInfo.parentSessionId,
       toolCallId,
       toolName,
       actionType,
       target,
       contentPreview,
       outputPreview,
+      transcriptPath,
       cwd,
+      workspacePaths: workspacePaths.length > 0 ? workspacePaths : undefined,
       modelName,
       rawInputChars,
       rawOutputChars,

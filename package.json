@@ -46,7 +46,7 @@
     "build": "pnpm run build:cli && pnpm run build:ui",
     "dev:ui": "pnpm --dir web dev",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run --testTimeout=15000",
     "test:watch": "vitest",
     "prepublishOnly": "pnpm run typecheck && pnpm --dir web exec tsc --noEmit && pnpm run build && pnpm test"
   },

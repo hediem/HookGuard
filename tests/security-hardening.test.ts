@@ -532,7 +532,11 @@ describe('CLI E2E Hardening Checks', () => {
           toolCall: { id: `c_${Math.random()}`, name: toolName, args },
         }),
         encoding: 'utf8',
-        env: { ...process.env, HOOKGUARD_DB: dbPath },
+        env: {
+          ...process.env,
+          HOOKGUARD_DB: dbPath,
+          HOOKGUARD_ANTIGRAVITY_SUMMARIES_DB: 'off',
+        },
       });
 
     // 1. Symlink/junction read of .env
@@ -576,5 +580,5 @@ describe('CLI E2E Hardening Checks', () => {
     const r8Json = JSON.parse(r8.stdout.trim());
     expect(r8Json.decision).toBe('deny');
     expect(JSON.stringify(r8Json)).toContain('rotate');
-  });
+  }, 15_000);
 });

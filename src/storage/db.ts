@@ -92,6 +92,33 @@ function ensureMigrations(db: DatabaseSync): void {
   if (!sessionCols.has('extra_budget_usd')) {
     execWithRetry(db, 'ALTER TABLE sessions ADD COLUMN extra_budget_usd REAL NOT NULL DEFAULT 0.0;');
   }
+  if (!sessionCols.has('active_context_tokens')) {
+    execWithRetry(
+      db,
+      'ALTER TABLE sessions ADD COLUMN active_context_tokens INTEGER NOT NULL DEFAULT 0;',
+    );
+  }
+  if (!sessionCols.has('compact_count')) {
+    execWithRetry(db, 'ALTER TABLE sessions ADD COLUMN compact_count INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!sessionCols.has('last_compact_warn_tokens')) {
+    execWithRetry(
+      db,
+      'ALTER TABLE sessions ADD COLUMN last_compact_warn_tokens INTEGER NOT NULL DEFAULT 0;',
+    );
+  }
+  if (!sessionCols.has('last_compact_marker')) {
+    execWithRetry(db, 'ALTER TABLE sessions ADD COLUMN last_compact_marker TEXT;');
+  }
+  if (!sessionCols.has('transcript_path')) {
+    execWithRetry(db, 'ALTER TABLE sessions ADD COLUMN transcript_path TEXT;');
+  }
+  if (!sessionCols.has('is_subagent')) {
+    execWithRetry(db, 'ALTER TABLE sessions ADD COLUMN is_subagent INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!sessionCols.has('parent_session_id')) {
+    execWithRetry(db, 'ALTER TABLE sessions ADD COLUMN parent_session_id TEXT;');
+  }
 
   const eventCols = getColumnNames(db, 'tool_events');
   if (!eventCols.has('completed_at')) {

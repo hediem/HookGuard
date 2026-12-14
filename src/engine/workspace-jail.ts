@@ -60,6 +60,14 @@ export function evaluateWorkspaceJail(
   const allowedRoots = new Set<string>();
   allowedRoots.add(normRoot(event.cwd));
 
+  if (event.workspacePaths) {
+    for (const wp of event.workspacePaths) {
+      if (wp && wp.trim()) {
+        allowedRoots.add(normRoot(wp));
+      }
+    }
+  }
+
   const projectRoot = resolveProjectId(event.cwd);
   if (projectRoot) {
     allowedRoots.add(normRoot(projectRoot));
@@ -100,7 +108,8 @@ export function evaluateWorkspaceJail(
     const normalized = normCandidate(cand);
     const insideAny = roots.some((root) => isWithinRoot(normalized, root));
     if (!insideAny) {
-      const reason = `Workspace jail blocked ${event.actionType} outside allowed workspace roots: "${event.target}" (resolved: "${cand}").`;
+      const verb = config.action === 'block' ? 'blocked' : 'flagged';
+      const reason = `Workspace jail ${verb} ${event.actionType} outside allowed workspace roots: "${event.target}" (resolved: "${cand}").`;
       return {
         triggered: true,
         decision: config.action,

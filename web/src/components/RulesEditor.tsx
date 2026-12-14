@@ -38,6 +38,7 @@ const GUARD_TOGGLES = [
   { key: 'secret_dlp', label: 'Secret DLP' },
   { key: 'loop_detection', label: 'Loop Detection' },
   { key: 'token_misuse', label: 'Token Misuse' },
+  { key: 'context_advisor', label: 'Context /compact Advisor' },
   { key: 'workspace_jail', label: 'Workspace Jail' },
   { key: 'output_scanner', label: 'Output Scanner' },
   { key: 'concurrency_guard', label: 'Concurrency Guard' },

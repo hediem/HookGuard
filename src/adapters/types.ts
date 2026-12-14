@@ -21,6 +21,8 @@ export interface NormalizedHookEvent {
   sessionId: string;
   sessionTitle?: string;
   sessionTitleAuthoritative?: boolean;
+  isSubagent?: boolean;
+  parentSessionId?: string;
   toolCallId?: string;
   toolName: string;
   actionType: ActionType;
@@ -29,6 +31,7 @@ export interface NormalizedHookEvent {
   outputPreview?: string;
   transcriptPath?: string;
   cwd: string;
+  workspacePaths?: string[];
   modelName?: string;
   rawInputChars: number;
   rawOutputChars: number;
@@ -57,7 +60,8 @@ export type AlertType =
   | 'project_budget_warn'
   | 'project_budget_exceeded'
   | 'output_secret_leak'
-  | 'prompt_injection';
+  | 'prompt_injection'
+  | 'compact_recommended';
 
 export type AlertSeverity = 'info' | 'warn' | 'critical';
 
@@ -85,8 +89,8 @@ export interface HookAdapter {
   readonly name: AgentType;
   matches(payload: Record<string, unknown>): boolean;
   parse(payload: Record<string, unknown>, phaseOverride?: HookPhase): NormalizedHookEvent;
-  formatPreToolResponse(result: EvaluationResult): Record<string, unknown>;
-  formatPostToolResponse(): Record<string, unknown>;
+  formatPreToolResponse(result: EvaluationResult, advisory?: string): Record<string, unknown>;
+  formatPostToolResponse(advisory?: string): Record<string, unknown>;
 }
 
 const MAX_CONTENT_PREVIEW_CHARS = 262_144;
@@ -425,4 +429,66 @@ export function extractPayloadSessionTitle(
     if (cleaned) return cleaned;
   }
   return undefined;
+}
+
+export function detectSubagentInfo(
+  payload?: Record<string, unknown>,
+  transcriptPath?: string,
+): { isSubagent: boolean; parentSessionId?: string } {
+  let parentSessionId: string | undefined;
+  let isSubagent = false;
+
+  if (payload) {
+    const parentCandidate = pickString(payload, [
+      'parentConversationId',
+      'parent_conversation_id',
+      'parentSessionId',
+      'parent_session_id',
+    ]);
+    if (parentCandidate && parentCandidate.trim()) {
+      parentSessionId = parentCandidate.trim();
+      isSubagent = true;
+    }
+
+    const rootConvId =
+      typeof payload.rootConversationId === 'string' ? payload.rootConversationId.trim() : '';
+    const convId =
+      typeof payload.conversationId === 'string' ? payload.conversationId.trim() : '';
+    if (rootConvId && convId && rootConvId !== convId) {
+      parentSessionId = parentSessionId ?? rootConvId;
+      isSubagent = true;
+    }
+
+    if (payload.isSubagent === true || payload.is_subagent === true) {
+      isSubagent = true;
+    }
+
+    const depth =
+      typeof payload.nestingDepth === 'number'
+        ? payload.nestingDepth
+        : typeof payload.nesting_depth === 'number'
+          ? payload.nesting_depth
+          : 0;
+    if (Number.isFinite(depth) && depth > 0) {
+      isSubagent = true;
+    }
+
+    // Claude Code subagent hooks include `agent_id` / `subagent_type` alongside parent `session_id`
+    if (
+      (typeof payload.agent_id === 'string' && payload.agent_id.trim().length > 0) ||
+      payload.hook_event_name === 'SubagentStop' ||
+      payload.hook_event_name === 'SubagentStart'
+    ) {
+      isSubagent = true;
+    }
+  }
+
+  if (transcriptPath) {
+    const normalized = transcriptPath.replace(/\\/g, '/');
+    if (/\/subagents\/[^/]+\.jsonl$/i.test(normalized)) {
+      isSubagent = true;
+    }
+  }
+
+  return { isSubagent, parentSessionId };
 }

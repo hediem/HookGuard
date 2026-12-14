@@ -1,5 +1,6 @@
 import {
   classifyToolAction,
+  detectSubagentInfo,
   extractPayloadSessionTitle,
   extractToolOutputPreview,
   type EvaluationResult,
@@ -91,12 +92,15 @@ export const claudeCodeAdapter: HookAdapter = {
       payload.tool_response !== undefined ? JSON.stringify(payload.tool_response).length : 0;
 
     const { isError, errorSummary } = extractClaudeError(payload.tool_response);
+    const subagentInfo = detectSubagentInfo(payload, transcriptPath);
 
     return {
       agent: 'claude-code',
       phase,
       sessionId,
       sessionTitle: extractPayloadSessionTitle(payload),
+      isSubagent: subagentInfo.isSubagent || undefined,
+      parentSessionId: subagentInfo.parentSessionId,
       toolCallId,
       toolName,
       actionType,
@@ -114,7 +118,7 @@ export const claudeCodeAdapter: HookAdapter = {
     };
   },
 
-  formatPreToolResponse(result: EvaluationResult): Record<string, unknown> {
+  formatPreToolResponse(result: EvaluationResult, advisory?: string): Record<string, unknown> {
     const permissionDecision =
       result.decision === 'block'
         ? 'deny'
@@ -131,10 +135,22 @@ export const claudeCodeAdapter: HookAdapter = {
       hookSpecificOutput.permissionDecisionReason = `[HookGuard] ${result.reason}`;
     }
 
+    if (advisory && result.decision === 'allow') {
+      hookSpecificOutput.additionalContext = advisory;
+    }
+
     return { hookSpecificOutput };
   },
 
-  formatPostToolResponse(): Record<string, unknown> {
+  formatPostToolResponse(advisory?: string): Record<string, unknown> {
+    if (advisory) {
+      return {
+        hookSpecificOutput: {
+          hookEventName: 'PostToolUse',
+          additionalContext: advisory,
+        },
+      };
+    }
     return {};
   },
 };

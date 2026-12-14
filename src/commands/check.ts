@@ -3,15 +3,20 @@ import { detectAdapter } from '../adapters/detect.js';
 import type { AgentType } from '../adapters/types.js';
 import { getDefaultConfig } from '../config/defaults.js';
 import { loadConfig } from '../config/loader.js';
+import { evaluateContextAdvisor } from '../engine/context-advisor.js';
 import { evaluateHookEvent } from '../engine/evaluator.js';
 import { computeTargetHash } from '../engine/loop-detector.js';
-import { parseSessionTitleFromJsonl } from '../engine/usage-ingestor.js';
+import {
+  parseActiveContextFromJsonl,
+  parseSessionTitleFromJsonl,
+} from '../engine/usage-ingestor.js';
 import { openDatabase } from '../storage/db.js';
 import { HookGuardRepository } from '../storage/repository.js';
-import { lookupAntigravityConversationTitle } from '../utils/antigravity-titles.js';
+import { lookupAntigravitySessionInfo } from '../utils/antigravity-titles.js';
 import { dispatchWebhookNotification } from '../utils/notifier.js';
 import { resolveProjectId } from '../utils/project.js';
 import { readStdinJson } from '../utils/stdin.js';
+import { processAdvisePayload } from './advise.js';
 
 export interface CheckCommandOptions {
   adapter?: AgentType;
@@ -29,6 +34,12 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
     const message = err instanceof Error ? err.message : 'Invalid stdin payload';
     process.stderr.write(`[HookGuard] Warning: ${message}\n`);
     process.stdout.write(`${JSON.stringify({ decision: 'allow' })}\n`);
+    return;
+  }
+
+  if (payload.hookEventName === 'PreInvocation') {
+    const adviseOut = processAdvisePayload(payload, options);
+    process.stdout.write(`${JSON.stringify(adviseOut)}\n`);
     return;
   }
 
@@ -50,14 +61,27 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
     const repo = new HookGuardRepository(db);
     const session = repo.getSession(event.sessionId);
     if (event.agent === 'antigravity') {
-      const officialTitle = lookupAntigravityConversationTitle(event.sessionId);
-      if (officialTitle) {
-        event.sessionTitle = officialTitle;
+      const agInfo = lookupAntigravitySessionInfo(event.sessionId);
+      if (agInfo?.title) {
+        event.sessionTitle = agInfo.title;
         event.sessionTitleAuthoritative = true;
+      }
+      if (agInfo?.isSubagent) {
+        event.isSubagent = true;
+        event.parentSessionId = agInfo.parentConversationId ?? event.parentSessionId;
       }
     }
     if (!event.sessionTitle && event.transcriptPath && !session?.title) {
       event.sessionTitle = parseSessionTitleFromJsonl(event.transcriptPath);
+    }
+    const isSubagent = Boolean(
+      event.isSubagent ||
+        session?.is_subagent ||
+        session?.parent_session_id ||
+        (event.sessionTitle ?? session?.title ?? '').trim().startsWith('↳'),
+    );
+    if (isSubagent) {
+      event.isSubagent = true;
     }
     const recentLimit = Math.max(100, (config.token_misuse.warn_cooldown_calls ?? 15) + 30);
     const recentEvents = repo.getRecentEvents(event.sessionId, recentLimit);
@@ -72,13 +96,45 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
 
     const extraCalls = session?.extra_calls ?? 0;
     const extraBudgetUsd = session?.extra_budget_usd ?? 0;
+
+    let dailySpentUsd = 0;
+    let dailyExtraUsd = 0;
+    let dailyAlreadyWarned = false;
+    if (config.budget.daily_limit_usd) {
+      const nowDate = new Date(event.timestamp);
+      const startOfDayMs = new Date(
+        nowDate.getFullYear(),
+        nowDate.getMonth(),
+        nowDate.getDate(),
+      ).getTime();
+      dailySpentUsd = repo.getDailySpendUsd(startOfDayMs);
+      dailyExtraUsd = repo.getDailyExtraBudgetUsd(startOfDayMs);
+      dailyAlreadyWarned = repo.hasDailyAlertSince('daily_budget_warn', startOfDayMs);
+    }
+
+    let projectSpentUsd = 0;
+    let projectExtraUsd = 0;
+    let projectAlreadyWarned = false;
+    if (config.budget.project_limit_usd) {
+      const projKey = resolveProjectId(event.cwd) || event.cwd;
+      projectSpentUsd = repo.getProjectSpendUsd(projKey);
+      projectExtraUsd = repo.getProjectExtraBudgetUsd(projKey);
+      projectAlreadyWarned = repo.hasProjectAlert(projKey, 'project_budget_warn');
+    }
+
     const effectiveConfig =
-      extraCalls > 0 || extraBudgetUsd > 0
+      extraCalls > 0 || extraBudgetUsd > 0 || dailyExtraUsd > 0 || projectExtraUsd > 0
         ? {
             ...config,
             budget: {
               ...config.budget,
               session_limit_usd: config.budget.session_limit_usd + extraBudgetUsd,
+              daily_limit_usd: config.budget.daily_limit_usd
+                ? config.budget.daily_limit_usd + dailyExtraUsd
+                : undefined,
+              project_limit_usd: config.budget.project_limit_usd
+                ? config.budget.project_limit_usd + projectExtraUsd
+                : undefined,
               max_calls_per_session: config.budget.max_calls_per_session
                 ? config.budget.max_calls_per_session + extraCalls
                 : undefined,
@@ -100,27 +156,6 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
         session.estimated_cached_tokens +
         session.estimated_output_tokens
       : 0;
-
-    let dailySpentUsd = 0;
-    let dailyAlreadyWarned = false;
-    if (effectiveConfig.budget.daily_limit_usd) {
-      const nowDate = new Date(event.timestamp);
-      const startOfDayMs = new Date(
-        nowDate.getFullYear(),
-        nowDate.getMonth(),
-        nowDate.getDate(),
-      ).getTime();
-      dailySpentUsd = repo.getDailySpendUsd(startOfDayMs);
-      dailyAlreadyWarned = repo.hasDailyAlertSince('daily_budget_warn', startOfDayMs);
-    }
-
-    let projectSpentUsd = 0;
-    let projectAlreadyWarned = false;
-    if (effectiveConfig.budget.project_limit_usd) {
-      const projKey = resolveProjectId(event.cwd) || event.cwd;
-      projectSpentUsd = repo.getProjectSpendUsd(projKey);
-      projectAlreadyWarned = repo.hasProjectAlert(projKey, 'project_budget_warn');
-    }
 
     let result = evaluateHookEvent(event, effectiveConfig, {
       recentEvents,
@@ -154,6 +189,30 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
     }
 
     const normalizedHash = computeTargetHash(event.actionType, event.target);
+    const contextSnapshot = event.transcriptPath
+      ? parseActiveContextFromJsonl(event.transcriptPath)
+      : undefined;
+    const ctxEval = evaluateContextAdvisor({
+      config: effectiveConfig.context_advisor,
+      snapshot: contextSnapshot,
+      previousActiveTokens: session?.active_context_tokens ?? 0,
+      previousCompactCount: session?.compact_count ?? 0,
+      previousLastWarnTokens: session?.last_compact_warn_tokens ?? 0,
+      previousCompactMarker: session?.last_compact_marker ?? null,
+      fallbackStepTokens: result.estimatedInputTokens + result.estimatedOutputTokens,
+      projectedCallCount: (session?.total_calls ?? 0) + 1,
+      // Antigravity delivers non-blocking chat advisories via PreInvocation (hookguard advise)
+      canEmitAdvisory: event.agent !== 'antigravity' && result.decision === 'allow',
+      isSubagent,
+    });
+
+    if (ctxEval.shouldAdvise && ctxEval.alert) {
+      result = {
+        ...result,
+        alerts: [...result.alerts, ctxEval.alert],
+      };
+    }
+
     const latencyMs = Math.max(1, Math.round(performance.now() - startedAt));
 
     repo.recordPreToolEvent(
@@ -162,9 +221,15 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
       normalizedHash,
       effectiveConfig.budget.session_limit_usd,
       latencyMs,
+      {
+        activeContextTokens: ctxEval.activeContextTokens,
+        compactCount: ctxEval.compactCount,
+        lastCompactWarnTokens: ctxEval.lastCompactWarnTokens,
+        lastCompactMarker: ctxEval.lastCompactMarker,
+      },
     );
 
-    const response = adapter.formatPreToolResponse(result);
+    const response = adapter.formatPreToolResponse(result, ctxEval.advisoryMessage);
     process.stdout.write(`${JSON.stringify(response)}\n`);
   } finally {
     db.close();

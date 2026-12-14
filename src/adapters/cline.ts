@@ -91,7 +91,7 @@ export const clineAdapter: HookAdapter = {
     };
   },
 
-  formatPreToolResponse(result: EvaluationResult): Record<string, unknown> {
+  formatPreToolResponse(result: EvaluationResult, advisory?: string): Record<string, unknown> {
     if (result.decision === 'block') {
       return {
         cancel: true,
@@ -104,10 +104,22 @@ export const clineAdapter: HookAdapter = {
         contextModification: `[HookGuard Warning] ${result.reason ?? 'Proceed with caution.'}`,
       };
     }
+    if (advisory) {
+      return {
+        cancel: false,
+        contextModification: advisory,
+      };
+    }
     return { cancel: false };
   },
 
-  formatPostToolResponse(): Record<string, unknown> {
+  formatPostToolResponse(advisory?: string): Record<string, unknown> {
+    if (advisory) {
+      return {
+        cancel: false,
+        contextModification: advisory,
+      };
+    }
     return { cancel: false };
   },
 };

@@ -8,6 +8,7 @@ import {
   Eye,
   FileCode2,
   Gauge,
+  HelpCircle,
   KeyRound,
   LayoutDashboard,
   PlusCircle,
@@ -28,6 +29,7 @@ import {
   getSessionDisplayTitle,
   getSessionTooltip,
   getShortSessionId,
+  isSubagentSession,
   type AlertRecord,
   type AllowOnceGrantRecord,
   type DoctorReport,
@@ -37,6 +39,7 @@ import {
   type ToolEventRecord,
 } from './api/client';
 import { BudgetChart } from './components/BudgetChart';
+import { GuideDrawer } from './components/GuideDrawer';
 import { PaginationBar } from './components/PaginationBar';
 import { RulesEditor } from './components/RulesEditor';
 import { SessionDrawer } from './components/SessionDrawer';
@@ -67,8 +70,15 @@ function formatCountdown(expiresAt: number, nowMs: number): string {
 
 function formatBytes(bytes?: number): string {
   if (!bytes || bytes <= 0) return '0 KB';
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 * 1024 > 0 ? bytes / (1024 * 1024) : 0).toFixed(2)} MB`;
   return `${(bytes / 1024).toFixed(1)} KB`;
+}
+
+function formatActiveContext(tokens?: number): string {
+  if (!tokens || tokens <= 0) return '-';
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2)}M ctx`;
+  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}K ctx`;
+  return `${tokens} ctx`;
 }
 
 function SeverityBadge({ severity }: { severity: string }) {
@@ -144,8 +154,9 @@ export const App: React.FC = () => {
   const [alertSearch, setAlertSearch] = useState('');
   const [debouncedAlertSearch, setDebouncedAlertSearch] = useState('');
 
-  // Slide-over Session Drawer
+  // Slide-over Session Drawer & Quick Guide Drawer
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [showGuide, setShowGuide] = useState(false);
 
   // System & Doctor state
   const [doctor, setDoctor] = useState<DoctorReport | null>(null);
@@ -230,6 +241,22 @@ export const App: React.FC = () => {
   useEffect(() => {
     void loadOverviewData();
   }, [loadOverviewData]);
+
+  // Global '?' shortcut to toggle the Quick Guide drawer when not typing in an input
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '?' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      const tag = el?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || el?.isContentEditable) {
+        return;
+      }
+      e.preventDefault();
+      setShowGuide((v) => !v);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // Paginated Projects fetch on Overview tab
   useEffect(() => {
@@ -691,12 +718,21 @@ export const App: React.FC = () => {
               <span className="font-mono text-zinc-300">{maxCallsCap} calls</span>
             </div>
           )}
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between pt-1">
             <span>Avg Overhead</span>
             <span className="font-mono text-zinc-300">
               {overview?.overview.avgLatencyMs ?? 0}ms
             </span>
           </div>
+          <button
+            type="button"
+            onClick={() => setShowGuide(true)}
+            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1.5 text-xs font-medium text-indigo-300 hover:bg-indigo-500/20 transition-colors"
+            title="Open Interactive Quick Guide (?)"
+          >
+            <HelpCircle className="h-3.5 w-3.5" />
+            <span>? Guide</span>
+          </button>
         </div>
       </aside>
 
@@ -743,6 +779,15 @@ export const App: React.FC = () => {
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               Refresh
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowGuide(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-indigo-500/35 bg-indigo-500/10 px-3 py-1.5 text-xs font-medium text-indigo-300 hover:bg-indigo-500/20 transition-colors"
+              title="Open Interactive Quick Guide (shortcut: ?)"
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+              ? Guide
             </button>
           </div>
         </header>
@@ -824,6 +869,7 @@ export const App: React.FC = () => {
                   <BudgetChart
                     sessions={topSessions}
                     maxCallsPerSession={maxCallsCap}
+                    contextAdvisor={overview?.contextAdvisor}
                     onSelectSession={setSelectedSessionId}
                     onExtendSession={(sid, payload) => void handleExtendSession(sid, payload)}
                   />
@@ -847,8 +893,14 @@ export const App: React.FC = () => {
                   ) : (
                     <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
                       {blockedEvents.slice(0, 8).map((ev) => {
-                        const isTurnBlock = ev.matched_rule_id === 'max-calls-per-session';
+                        const isTurnBlock =
+                          ev.matched_rule_id === 'budget-turn-limit-exceeded' ||
+                          ev.matched_rule_id === 'budget-turn-limit-warning' ||
+                          ev.matched_rule_id === 'max-calls-per-session';
                         const isBudgetBlock =
+                          ev.matched_rule_id === 'budget-limit-exceeded' ||
+                          ev.matched_rule_id === 'budget-daily-limit-exceeded' ||
+                          ev.matched_rule_id === 'budget-project-limit-exceeded' ||
                           ev.matched_rule_id === 'budget-limit' ||
                           ev.matched_rule_id === 'daily-budget-limit' ||
                           ev.matched_rule_id === 'project-budget-limit';
@@ -1129,6 +1181,7 @@ export const App: React.FC = () => {
                         <th className="px-4 py-3 font-medium">Session</th>
                         <th className="px-4 py-3 font-medium">Agent &amp; Project</th>
                         <th className="px-4 py-3 font-medium">Calls</th>
+                        <th className="px-4 py-3 font-medium">Active Context</th>
                         <th className="px-4 py-3 font-medium">Blocked</th>
                         <th className="px-4 py-3 font-medium">Loops</th>
                         <th className="px-4 py-3 font-medium">Est. Cost</th>
@@ -1139,7 +1192,7 @@ export const App: React.FC = () => {
                     <tbody className="divide-y divide-border">
                       {sessionsPage.length === 0 ? (
                         <tr>
-                          <td colSpan={8} className="px-4 py-10 text-center text-zinc-500">
+                          <td colSpan={9} className="px-4 py-10 text-center text-zinc-500">
                             {sessionsLoading
                               ? 'Loading sessions...'
                               : 'No matching sessions found.'}
@@ -1210,6 +1263,75 @@ export const App: React.FC = () => {
                                     CAPPED
                                   </span>
                                 )}
+                              </td>
+                              <td className="px-4 py-3 whitespace-nowrap">
+                                {(() => {
+                                  const activeCtx = s.active_context_tokens ?? 0;
+                                  const compactCnt = s.compact_count ?? 0;
+                                  const isSubagent = isSubagentSession(s);
+                                  const advisorEnabled = overview?.contextAdvisor?.enabled ?? true;
+                                  const warnTok = overview?.contextAdvisor?.warnTokens ?? 140000;
+                                  const critTok = overview?.contextAdvisor?.criticalTokens ?? 200000;
+                                  const isCrit = advisorEnabled && !isSubagent && activeCtx >= critTok;
+                                  const isWarn = advisorEnabled && !isSubagent && activeCtx >= warnTok;
+                                  const isHeavySubagent = isSubagent && activeCtx >= critTok;
+                                  return (
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span
+                                        className={`font-mono ${
+                                          isCrit
+                                            ? 'text-rose-300 font-medium'
+                                            : isWarn
+                                              ? 'text-amber-300 font-medium'
+                                              : isHeavySubagent
+                                                ? 'text-violet-300 font-medium'
+                                                : 'text-zinc-300'
+                                        }`}
+                                      >
+                                        {formatActiveContext(activeCtx)}
+                                      </span>
+                                      {isSubagent ? (
+                                        <span
+                                          title={
+                                            isHeavySubagent
+                                              ? `Ephemeral subagent context (~${Math.round(activeCtx / 1000)}K tokens). Subagents cannot run /compact interactively — HookGuard instructs heavy subagents to wrap up and return to the parent chat.`
+                                              : 'Ephemeral subagent session (spawned by a parent chat; cannot run /compact interactively).'
+                                          }
+                                          className="rounded bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] text-violet-300 border border-violet-500/30"
+                                        >
+                                          {isHeavySubagent ? 'Subagent · Ephemeral' : 'Subagent'}
+                                        </span>
+                                      ) : (
+                                        (isCrit || isWarn) && (
+                                          <span
+                                            title={`Active context window (~${Math.round(activeCtx / 1000)}K tokens) exceeded ${isCrit ? 'critical' : 'warning'} threshold. Run /compact in chat to speed up replies.`}
+                                            className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-medium border ${
+                                              isCrit
+                                                ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                                                : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                                            }`}
+                                          >
+                                            ⚡ Needs /compact
+                                          </span>
+                                        )
+                                      )}
+                                      {compactCnt > 0 && (
+                                        <span
+                                          title={
+                                            isSubagent
+                                              ? `Agent runtime automatically checkpointed this subagent ${compactCnt} time${compactCnt === 1 ? '' : 's'}`
+                                              : `Compacted ${compactCnt} time${compactCnt === 1 ? '' : 's'}`
+                                          }
+                                          className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-300 border border-sky-500/30"
+                                        >
+                                          {isSubagent
+                                            ? `Auto-ckpt ×${compactCnt}`
+                                            : `Compacted ×${compactCnt}`}
+                                        </span>
+                                      )}
+                                    </div>
+                                  );
+                                })()}
                               </td>
                               <td className="px-4 py-3 font-mono text-rose-300">
                                 {s.blocked_calls}
@@ -1811,12 +1933,20 @@ export const App: React.FC = () => {
         sessionId={selectedSessionId}
         initialSession={selectedSessionSnapshot}
         maxCallsPerSession={maxCallsCap}
+        contextAdvisor={overview?.contextAdvisor}
         refreshToken={refreshTick}
         onClose={() => setSelectedSessionId(null)}
         onExtendSession={handleExtendSession}
         onDeleteSession={handleDeleteSession}
         onAllowOnceFromEvent={handleAllowOnceFromEvent}
         onCreateRuleFromEvent={handleCreateRuleFromEvent}
+      />
+
+      {/* Interactive Quick Guide Drawer */}
+      <GuideDrawer
+        open={showGuide}
+        onClose={() => setShowGuide(false)}
+        onNavigateTab={(targetTab) => setTab(targetTab)}
       />
 
       {/* Global Floating Toast */}

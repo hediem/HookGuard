@@ -21,6 +21,12 @@ export interface OverviewResponse {
   projectLimitUsd?: number | null;
   maxCallsPerSession?: number | null;
   activeAllowOnceCount?: number;
+  contextAdvisor?: {
+    enabled: boolean;
+    warnTokens: number;
+    criticalTokens: number;
+    cooldownTokens: number;
+  };
 }
 
 export interface SessionRecord {
@@ -42,6 +48,11 @@ export interface SessionRecord {
   budget_limit_usd: number;
   extra_calls?: number;
   extra_budget_usd?: number;
+  active_context_tokens?: number;
+  compact_count?: number;
+  last_compact_warn_tokens?: number;
+  is_subagent?: number;
+  parent_session_id?: string | null;
   usage_source?: string;
   started_at: number;
   updated_at: number;
@@ -182,6 +193,12 @@ export interface ConfigResponse {
     token_misuse?: { enabled: boolean; max_step_tokens: number };
     workspace_jail?: { enabled: boolean; action: string };
     output_scanner?: { enabled: boolean; severity: string };
+    context_advisor?: {
+      enabled: boolean;
+      warn_tokens: number;
+      critical_tokens: number;
+      cooldown_tokens: number;
+    };
     concurrency_guard?: { enabled: boolean; max_concurrent: number };
     bloat_detection?: { enabled: boolean; action: string };
   };
@@ -258,6 +275,14 @@ export {
   getSessionTooltip,
   getShortSessionId,
 } from '../utils/sessionFormat';
+
+export function isSubagentSession(session?: SessionRecord | null): boolean {
+  if (!session) return false;
+  if (session.is_subagent) return true;
+  if (session.parent_session_id && session.parent_session_id.trim()) return true;
+  if (typeof session.title === 'string' && session.title.trim().startsWith('↳')) return true;
+  return false;
+}
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);

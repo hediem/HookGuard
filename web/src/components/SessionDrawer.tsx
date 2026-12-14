@@ -11,6 +11,8 @@ import {
   getProjectBadgeName,
   getSessionDisplayTitle,
   getShortSessionId,
+  isSubagentSession,
+  type OverviewResponse,
   type SessionRecord,
   type ToolEventRecord,
 } from '../api/client';
@@ -20,6 +22,7 @@ interface SessionDrawerProps {
   sessionId: string | null;
   initialSession?: SessionRecord | null;
   maxCallsPerSession?: number | null;
+  contextAdvisor?: OverviewResponse['contextAdvisor'];
   refreshToken: number;
   onClose: () => void;
   onExtendSession: (
@@ -45,6 +48,13 @@ function formatTokens(n: number): string {
   return String(n);
 }
 
+function formatContextWindow(tokens?: number): string {
+  if (!tokens || tokens <= 0) return '0 ctx';
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2)}M ctx`;
+  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}K ctx`;
+  return `${tokens} ctx`;
+}
+
 function DecisionBadge({ decision }: { decision: string }) {
   const styles =
     decision === 'block'
@@ -66,6 +76,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
   sessionId,
   initialSession,
   maxCallsPerSession,
+  contextAdvisor,
   refreshToken,
   onClose,
   onExtendSession,
@@ -168,6 +179,15 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
       ? Math.min(100, (session.total_calls / effectiveCallLimit) * 100)
       : null;
 
+  const activeCtxTokens = session?.active_context_tokens ?? 0;
+  const compactCount = session?.compact_count ?? 0;
+  const isSubagent = isSubagentSession(session);
+  const advisorEnabled = contextAdvisor?.enabled ?? true;
+  const warnTokens = contextAdvisor?.warnTokens ?? 140000;
+  const criticalTokens = contextAdvisor?.criticalTokens ?? 200000;
+  const needsCompact = advisorEnabled && !isSubagent && activeCtxTokens >= warnTokens;
+  const isCriticalContext = advisorEnabled && !isSubagent && activeCtxTokens >= criticalTokens;
+
   const handleQuickExtend = async (payload: { addCalls?: number; addBudgetUsd?: number }) => {
     setExtending(true);
     try {
@@ -238,6 +258,38 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
               {session?.status === 'budget_exceeded' && (
                 <span className="rounded bg-rose-500/15 px-1.5 py-0.5 font-mono text-[10px] uppercase text-rose-300 border border-rose-500/30">
                   CAPPED
+                </span>
+              )}
+              {isSubagent && (
+                <span
+                  title="Ephemeral subagent session spawned by a parent chat (cannot run /compact interactively)."
+                  className="rounded bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] text-violet-300 border border-violet-500/30"
+                >
+                  Subagent
+                </span>
+              )}
+              {needsCompact && (
+                <span
+                  title={`Active context window reached ~${Math.round(activeCtxTokens / 1000)}K tokens. Run /compact in your agent chat to compress context and speed up replies.`}
+                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-medium border ${
+                    isCriticalContext
+                      ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                      : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                  }`}
+                >
+                  ⚡ Needs /compact
+                </span>
+              )}
+              {compactCount > 0 && (
+                <span
+                  title={
+                    isSubagent
+                      ? `Agent runtime automatically checkpointed this subagent ${compactCount} time${compactCount === 1 ? '' : 's'}`
+                      : `This session has been compacted ${compactCount} time${compactCount === 1 ? '' : 's'}`
+                  }
+                  className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-300 border border-sky-500/30"
+                >
+                  {isSubagent ? `Auto-ckpt ×${compactCount}` : `Compacted ×${compactCount}`}
                 </span>
               )}
             </div>
@@ -332,13 +384,26 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
               </div>
 
               <div className="rounded-lg border border-border bg-elevated/40 p-2.5">
-                <div className="text-[11px] text-zinc-400">Token Volume</div>
-                <div className="mt-1 font-mono text-[11px] text-zinc-200">
-                  {formatTokens(session.estimated_input_tokens)} in ·{' '}
-                  {formatTokens(session.estimated_output_tokens)} out
+                <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                  <span>Active Context</span>
+                  <span
+                    className={`font-mono font-medium ${
+                      isCriticalContext
+                        ? 'text-rose-300'
+                        : needsCompact
+                          ? 'text-amber-300'
+                          : 'text-zinc-200'
+                    }`}
+                  >
+                    {formatContextWindow(activeCtxTokens)}
+                  </span>
                 </div>
-                <div className="font-mono text-[10px] text-indigo-300/80">
-                  {formatTokens(session.estimated_cached_tokens)} cached
+                <div className="mt-1 font-mono text-[10px] text-zinc-300">
+                  {formatTokens(session.estimated_input_tokens)} in ·{' '}
+                  {formatTokens(session.estimated_output_tokens)} out ·{' '}
+                  <span className="text-indigo-300/90">
+                    {formatTokens(session.estimated_cached_tokens)} cached
+                  </span>
                 </div>
               </div>
             </div>
@@ -492,8 +557,14 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
             </div>
           ) : (
             events.map((ev) => {
-              const isTurnBlock = ev.matched_rule_id === 'max-calls-per-session';
+              const isTurnBlock =
+                ev.matched_rule_id === 'budget-turn-limit-exceeded' ||
+                ev.matched_rule_id === 'budget-turn-limit-warning' ||
+                ev.matched_rule_id === 'max-calls-per-session';
               const isBudgetBlock =
+                ev.matched_rule_id === 'budget-limit-exceeded' ||
+                ev.matched_rule_id === 'budget-daily-limit-exceeded' ||
+                ev.matched_rule_id === 'budget-project-limit-exceeded' ||
                 ev.matched_rule_id === 'budget-limit' ||
                 ev.matched_rule_id === 'daily-budget-limit' ||
                 ev.matched_rule_id === 'project-budget-limit';

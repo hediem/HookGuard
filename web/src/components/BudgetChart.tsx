@@ -3,12 +3,15 @@ import {
   getProjectBadgeName,
   getSessionDisplayTitle,
   getSessionTooltip,
+  isSubagentSession,
+  type OverviewResponse,
   type SessionRecord,
 } from '../api/client';
 
 interface BudgetChartProps {
   sessions: SessionRecord[];
   maxCallsPerSession?: number | null;
+  contextAdvisor?: OverviewResponse['contextAdvisor'];
   onSelectSession?: (sessionId: string) => void;
   onExtendSession?: (
     sessionId: string,
@@ -19,6 +22,7 @@ interface BudgetChartProps {
 export const BudgetChart: React.FC<BudgetChartProps> = ({
   sessions,
   maxCallsPerSession,
+  contextAdvisor,
   onSelectSession,
   onExtendSession,
 }) => {
@@ -61,6 +65,13 @@ export const BudgetChart: React.FC<BudgetChartProps> = ({
         const displayTitle = getSessionDisplayTitle(session);
         const projectBadge = getProjectBadgeName(session.workspace_path);
         const tooltip = getSessionTooltip(session);
+        const activeCtx = session.active_context_tokens ?? 0;
+        const isSubagent = isSubagentSession(session);
+        const warnTok = contextAdvisor?.warnTokens ?? 140000;
+        const critTok = contextAdvisor?.criticalTokens ?? 200000;
+        const advisorEnabled = contextAdvisor?.enabled ?? true;
+        const needsCompact = advisorEnabled && !isSubagent && activeCtx >= warnTok;
+        const isCriticalCtx = advisorEnabled && !isSubagent && activeCtx >= critTok;
 
         return (
           <div
@@ -90,6 +101,26 @@ export const BudgetChart: React.FC<BudgetChartProps> = ({
                 >
                   {projectBadge}
                 </span>
+                {isSubagent && (
+                  <span
+                    title="Ephemeral subagent session (cannot run /compact interactively)"
+                    className="shrink-0 rounded bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] text-violet-300 border border-violet-500/30"
+                  >
+                    Subagent
+                  </span>
+                )}
+                {needsCompact && (
+                  <span
+                    title={`Active context: ~${Math.round(activeCtx / 1000)}K tokens — run /compact to speed up replies`}
+                    className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium border ${
+                      isCriticalCtx
+                        ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                        : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                    }`}
+                  >
+                    ⚡ Needs /compact
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center gap-2 font-mono text-[11px] text-zinc-400 shrink-0">

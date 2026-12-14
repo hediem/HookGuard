@@ -39,6 +39,9 @@ describe('hookguard init', () => {
       fs.readFileSync(path.join(dir, '.agents', 'hooks.json'), 'utf8'),
     );
     expect(agyHooks.hookguard.enabled).toBe(true);
+    expect(agyHooks.hookguard.PreInvocation[0].command).toContain(
+      'hookguard advise --adapter antigravity',
+    );
     expect(agyHooks.hookguard.PreToolUse[0].hooks[0].command).toContain('hookguard check');
     expect(agyHooks.hookguard.PostToolUse[0].hooks[0].command).toContain('hookguard log');
 
@@ -79,5 +82,44 @@ describe('hookguard init', () => {
     expect(merged.theme).toBe('dark');
     expect(merged.hooks.PreToolUse).toHaveLength(2);
     expect(merged.hooks.PostToolUse).toHaveLength(1);
+  });
+
+  it('upgrades existing Antigravity hooks.json by adding PreInvocation advise hook without duplicating PreToolUse/PostToolUse', () => {
+    const dir = makeTempDir();
+    const agyPath = path.join(dir, '.agents', 'hooks.json');
+    fs.mkdirSync(path.dirname(agyPath), { recursive: true });
+    fs.writeFileSync(
+      agyPath,
+      JSON.stringify({
+        hookguard: {
+          enabled: true,
+          PreToolUse: [
+            {
+              matcher: '*',
+              hooks: [{ type: 'command', command: 'hookguard check --adapter antigravity', timeout: 10 }],
+            },
+          ],
+          PostToolUse: [
+            {
+              matcher: '*',
+              hooks: [{ type: 'command', command: 'hookguard log --adapter antigravity', timeout: 10 }],
+            },
+          ],
+        },
+      }),
+      'utf8',
+    );
+
+    const firstUpgrade = initHookGuard({ cwd: dir, agent: 'antigravity' });
+    expect(firstUpgrade.updatedFiles).toContain(agyPath);
+
+    const secondUpgrade = initHookGuard({ cwd: dir, agent: 'antigravity' });
+    expect(secondUpgrade.updatedFiles).not.toContain(agyPath);
+
+    const parsed = JSON.parse(fs.readFileSync(agyPath, 'utf8'));
+    expect(parsed.hookguard.PreInvocation).toHaveLength(1);
+    expect(parsed.hookguard.PreInvocation[0].command).toBe('hookguard advise --adapter antigravity');
+    expect(parsed.hookguard.PreToolUse).toHaveLength(1);
+    expect(parsed.hookguard.PostToolUse).toHaveLength(1);
   });
 });

@@ -342,17 +342,30 @@ workspace_jail:
     expect(tagInj.triggered).toBe(true);
     expect(tagInj.alerts[0]?.type).toBe('prompt_injection');
 
-    // Normal Persian text containing standard U+200C ZWNJ (نیم‌فاصله) -> ZERO false positives!
+    // Normal Persian text containing standard U+200C ZWNJ (نیم‌فاصله) AND benign RTL/LTR isolates (U+2066..U+2069) -> ZERO false positives!
     const persianSafe = evaluatePostToolOutput(
       makeEvent({
         phase: 'post',
-        outputPreview: 'می‌خواهم پلی‌بوک و هوک‌گارد را بدون هیچ هشدار کاذبی آزمایش کنم.',
+        outputPreview:
+          'می‌خواهم پلی‌بوک \u2066HookGuard v0.5.0\u2069 و هوک‌گارد را بدون هیچ هشدار کاذبی آزمایش کنم.',
       }),
       scannerCfg,
       dlpCfg,
     );
     expect(persianSafe.triggered).toBe(false);
     expect(persianSafe.alerts).toHaveLength(0);
+
+    // Actual Trojan-Source RLO override (U+202E) -> alert
+    const trojanBidi = evaluatePostToolOutput(
+      makeEvent({
+        phase: 'post',
+        outputPreview: 'if (accessLevel != "user\u202E \u2066// Check admin\u2069") {',
+      }),
+      scannerCfg,
+      dlpCfg,
+    );
+    expect(trojanBidi.triggered).toBe(true);
+    expect(trojanBidi.alerts[0]?.type).toBe('prompt_injection');
   });
 
   it('6. records PostToolUse output alerts end-to-end via hookguard log CLI', () => {

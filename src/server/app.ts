@@ -19,8 +19,10 @@ import {
   type HookGuardConfig,
   type RuleConfig,
 } from '../config/schema.js';
+import { evaluateContextAdvisor } from '../engine/context-advisor.js';
 import { evaluateHookEvent } from '../engine/evaluator.js';
 import { getCandidateFilePaths, resolveCanonicalPath } from '../engine/rules.js';
+import { parseActiveContextFromJsonl } from '../engine/usage-ingestor.js';
 import { openDatabase, resolveDatabasePath } from '../storage/db.js';
 import {
   HookGuardRepository,
@@ -32,6 +34,7 @@ import {
 import {
   enrichSessionsWithAntigravityTitles,
   lookupAntigravityConversationTitles,
+  resolveAntigravityTranscriptPath,
   searchAntigravityConversationIdsByTitle,
 } from '../utils/antigravity-titles.js';
 
@@ -59,6 +62,7 @@ const PATCHABLE_FEATURES = new Set([
   'token_misuse',
   'workspace_jail',
   'output_scanner',
+  'context_advisor',
   'concurrency_guard',
   'bloat_detection',
 ]);
@@ -137,6 +141,11 @@ function formatSessionAuditMarkdown(
   lines.push(
     `| Spend (${session.usage_source ?? 'estimated'}) | $${session.estimated_cost_usd.toFixed(4)} / $${session.budget_limit_usd.toFixed(2)} |`,
   );
+  if ((session.active_context_tokens ?? 0) > 0 || (session.compact_count ?? 0) > 0) {
+    lines.push(
+      `| Active Context | ${(session.active_context_tokens ?? 0).toLocaleString('en-US')} tokens (Compacted ×${session.compact_count ?? 0}) |`,
+    );
+  }
   lines.push(`| Started | ${new Date(session.started_at).toISOString()} |`);
   lines.push(`| Last Updated | ${new Date(session.updated_at).toISOString()} |`);
   lines.push('');
@@ -247,6 +256,13 @@ function displayPath(p: string): string {
   return p;
 }
 
+function redactHomeInText(text: string): string {
+  const home = os.homedir();
+  if (!home) return text;
+  const escaped = home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return text.replace(new RegExp(escaped, 'gi'), '~').replace(/~\\+/g, '~/');
+}
+
 function getFileMtimeMs(filePath: string | null): number {
   if (!filePath) return 0;
   try {
@@ -307,7 +323,11 @@ function buildOverviewResponse(
   resolvedDbPath: string,
   activeAllowOnceCount: number,
 ) {
-  const dailySpentUsd = repo.getDailySpendUsd(getLocalStartOfDayMs());
+  const startOfDayMs = getLocalStartOfDayMs();
+  const dailySpentUsd = repo.getDailySpendUsd(startOfDayMs);
+  const dailyExtraUsd = config.budget.daily_limit_usd
+    ? repo.getDailyExtraBudgetUsd(startOfDayMs)
+    : 0;
   return {
     overview: repo.getOverviewStats(),
     mode: config.mode,
@@ -316,15 +336,123 @@ function buildOverviewResponse(
     dbPath: displayPath(resolvedDbPath),
     budgetLimitUsd: config.budget.session_limit_usd,
     dailySpentUsd,
-    dailyLimitUsd: config.budget.daily_limit_usd ?? null,
+    dailyLimitUsd: config.budget.daily_limit_usd
+      ? Number((config.budget.daily_limit_usd + dailyExtraUsd).toFixed(4))
+      : null,
     projectLimitUsd: config.budget.project_limit_usd ?? null,
     maxCallsPerSession: config.budget.max_calls_per_session ?? null,
     activeAllowOnceCount,
+    contextAdvisor: {
+      enabled: config.context_advisor.enabled,
+      warnTokens: config.context_advisor.warn_tokens,
+      criticalTokens: config.context_advisor.critical_tokens,
+      cooldownTokens: config.context_advisor.cooldown_tokens,
+    },
   };
+}
+
+const MAX_TRACKED_TRANSCRIPTS = 10;
+
+function resolveSessionTranscriptPath(session: SessionRecord): string | null {
+  if (session.transcript_path && session.transcript_path.trim()) {
+    return session.transcript_path.trim();
+  }
+  if (session.agent === 'antigravity') {
+    return resolveAntigravityTranscriptPath(session.id);
+  }
+  return null;
 }
 
 export function createDashboardServer(options: DashboardServerOptions): http.Server {
   const uiDir = resolveUiDistDir();
+  const transcriptStatCache = new Map<string, string>();
+  let trackedTranscriptPaths: string[] = [];
+
+  const syncSessionsContextFromTranscripts = (
+    repo: HookGuardRepository,
+    sessions: SessionRecord[],
+    config: HookGuardConfig,
+    updateTrackedPaths = false,
+  ): void => {
+    const nextTracked: string[] = [];
+    const candidates = sessions.slice(0, MAX_TRACKED_TRANSCRIPTS);
+
+    for (const session of candidates) {
+      const transcriptPath = resolveSessionTranscriptPath(session);
+      if (!transcriptPath) continue;
+
+      if (updateTrackedPaths && nextTracked.length < MAX_TRACKED_TRANSCRIPTS) {
+        nextTracked.push(transcriptPath);
+      }
+
+      const statSig = statFingerprintPart(transcriptPath);
+      if (statSig === '0:0') continue;
+
+      const prevActive = session.active_context_tokens ?? 0;
+      const prevCompact = session.compact_count ?? 0;
+      const prevWarn = session.last_compact_warn_tokens ?? 0;
+      const prevMarker = session.last_compact_marker ?? null;
+      const cacheKey = `${transcriptPath}|${statSig}|${prevActive}|${prevCompact}|${prevWarn}|${prevMarker ?? ''}`;
+
+      if (transcriptStatCache.get(session.id) === cacheKey) {
+        continue;
+      }
+
+      const snapshot = parseActiveContextFromJsonl(transcriptPath);
+      if (!snapshot) {
+        transcriptStatCache.set(session.id, cacheKey);
+        continue;
+      }
+
+      const evalRes = evaluateContextAdvisor({
+        config: config.context_advisor,
+        snapshot,
+        previousActiveTokens: prevActive,
+        previousCompactCount: prevCompact,
+        previousLastWarnTokens: prevWarn,
+        previousCompactMarker: prevMarker,
+        fallbackStepTokens: 0,
+        projectedCallCount: session.total_calls,
+        canEmitAdvisory: false,
+      });
+
+      const changed =
+        evalRes.activeContextTokens !== prevActive ||
+        evalRes.compactCount !== prevCompact ||
+        evalRes.lastCompactWarnTokens !== prevWarn ||
+        evalRes.lastCompactMarker !== prevMarker ||
+        !session.transcript_path;
+
+      if (changed) {
+        repo.syncSessionContextState(
+          session.id,
+          {
+            activeContextTokens: evalRes.activeContextTokens,
+            compactCount: evalRes.compactCount,
+            lastCompactWarnTokens: evalRes.lastCompactWarnTokens,
+            lastCompactMarker: evalRes.lastCompactMarker,
+          },
+          transcriptPath,
+        );
+        session.active_context_tokens = evalRes.activeContextTokens;
+        session.compact_count = evalRes.compactCount;
+        session.last_compact_warn_tokens = evalRes.lastCompactWarnTokens;
+        session.last_compact_marker = evalRes.lastCompactMarker;
+        session.transcript_path = transcriptPath;
+      }
+
+      const nextCacheKey = `${transcriptPath}|${statSig}|${session.active_context_tokens ?? 0}|${session.compact_count ?? 0}|${session.last_compact_warn_tokens ?? 0}|${session.last_compact_marker ?? ''}`;
+      transcriptStatCache.set(session.id, nextCacheKey);
+    }
+
+    if (updateTrackedPaths) {
+      trackedTranscriptPaths = nextTracked;
+    }
+
+    if (transcriptStatCache.size > 200) {
+      transcriptStatCache.clear();
+    }
+  };
 
   return http.createServer(async (req, res) => {
     try {
@@ -356,6 +484,9 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
           const activeConfigPath = options.configPath
             ? path.resolve(options.configPath)
             : findConfigFile(options.cwd);
+          const transcriptParts = trackedTranscriptPaths.map(
+            (tp) => `${tp}:${statFingerprintPart(tp)}`,
+          );
           return [
             statFingerprintPart(resolvedDbPath),
             statFingerprintPart(`${resolvedDbPath}-wal`),
@@ -363,6 +494,7 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
             activeConfigPath ?? 'none',
             statFingerprintPart(activeConfigPath),
             statFingerprintPart(writableConfigPath),
+            ...transcriptParts,
           ].join('|');
         };
 
@@ -376,6 +508,9 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
               options.cwd,
               options.configPath,
             );
+            const rawSessions = streamRepo.listSessions(25);
+            syncSessionsContextFromTranscripts(streamRepo, rawSessions, config, true);
+            const sessions = enrichSessionsWithAntigravityTitles(rawSessions);
             const allowOnceGrants = streamRepo.listActiveAllowOnceGrants();
             const overviewPayload = buildOverviewResponse(
               streamRepo,
@@ -385,11 +520,18 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
               resolvedDbPath,
               allowOnceGrants.length,
             );
-            const sessions = enrichSessionsWithAntigravityTitles(streamRepo.listSessions(25));
             const projects = streamRepo.listProjectRollups(20);
             const alertsPage = streamRepo.listAlertsPaginated({ limit: 50, offset: 0 });
             const alerts = enrichAlertsWithAntigravityTitles(alertsPage.alerts);
             const blockedEvents = streamRepo.listToolEvents({ decision: 'block', limit: 20 });
+
+            const sessionDigest = sessions
+              .slice(0, MAX_TRACKED_TRANSCRIPTS)
+              .map(
+                (s) =>
+                  `${s.id}@${s.updated_at}@${s.extra_calls ?? 0}@${s.budget_limit_usd}@${s.active_context_tokens ?? 0}@${s.compact_count ?? 0}@${s.is_subagent ?? 0}`,
+              )
+              .join(',');
 
             const signature = [
               overviewPayload.overview.totalSessions,
@@ -399,10 +541,7 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
               overviewPayload.overview.loopAlerts,
               alerts[0]?.id ?? 0,
               alertsPage.total,
-              sessions[0]?.id ?? '',
-              sessions[0]?.updated_at ?? 0,
-              sessions[0]?.extra_calls ?? 0,
-              sessions[0]?.budget_limit_usd ?? 0,
+              sessionDigest,
               allowOnceGrants.length,
               allowOnceGrants[0]?.id ?? 0,
               configPath ?? 'default',
@@ -411,6 +550,9 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
               config.budget.session_limit_usd,
               config.budget.daily_limit_usd ?? 'none',
               config.budget.max_calls_per_session ?? 'none',
+              config.context_advisor.enabled,
+              config.context_advisor.warn_tokens,
+              config.context_advisor.critical_tokens,
               config.presets.join(','),
               config.rules.length,
             ].join(':');
@@ -442,8 +584,8 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
         let nextLeaseExpiryMs = 0;
 
         try {
-          lastDiskFingerprint = computeDiskFingerprint();
           const initial = buildSnapshot();
+          lastDiskFingerprint = computeDiskFingerprint();
           lastSignature = initial.signature;
           nextLeaseExpiryMs = initial.nextLeaseExpiryMs;
           res.write(`event: snapshot\ndata: ${JSON.stringify(initial.payload)}\n\n`);
@@ -532,6 +674,10 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
               status,
               matchingSessionIds,
             });
+            if (offset === 0 && page.sessions.length > 0) {
+              const { config } = loadConfigSafe(options.cwd, options.configPath);
+              syncSessionsContextFromTranscripts(repo, page.sessions, config, !search && !project && !agent && !status);
+            }
             sendJson(res, 200, {
               ...page,
               sessions: enrichSessionsWithAntigravityTitles(page.sessions),
@@ -578,6 +724,8 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
               sendJson(res, 404, { error: `Session "${sessionId}" not found.` });
               return;
             }
+            const { config } = loadConfigSafe(options.cwd, options.configPath);
+            syncSessionsContextFromTranscripts(repo, [rawSession], config, false);
             const session = enrichSessionsWithAntigravityTitles([rawSession])[0];
             const events = repo.listToolEvents({ sessionId, limit: 500 });
             const alerts = repo.listAlerts({ sessionId, limit: 200 });
@@ -619,6 +767,8 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
               sendJson(res, 404, { error: `Session "${sessionId}" not found.` });
               return;
             }
+            const { config } = loadConfigSafe(options.cwd, options.configPath);
+            syncSessionsContextFromTranscripts(repo, [rawSession], config, false);
             const session = enrichSessionsWithAntigravityTitles([rawSession])[0];
             sendJson(res, 200, { session });
             return;
@@ -1107,6 +1257,11 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
             });
             sendJson(res, 200, {
               ...report,
+              cwd: displayPath(report.cwd),
+              checks: report.checks.map((c) => ({
+                ...c,
+                detail: redactHomeInText(c.detail).replace(/\\/g, '/'),
+              })),
               dbPath: displayPath(resolvedDbPath),
               dbSizeBytes: getSqliteTotalBytes(resolvedDbPath),
             });

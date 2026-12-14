@@ -18,17 +18,57 @@ export function resolveAntigravitySummariesDbPath(explicitPath?: string): string
 }
 
 /**
- * Reads official Antigravity sidebar conversation titles from local
- * `~/.gemini/antigravity/conversation_summaries.db` (read-only, <1ms, fail-open).
+ * Resolves the local Antigravity compact transcript file (`transcript.jsonl`) for a given
+ * conversation ID when local Antigravity brain lookup is enabled and the file exists.
+ */
+export function resolveAntigravityTranscriptPath(conversationId: string): string | null {
+  const envFlag = process.env.HOOKGUARD_ANTIGRAVITY_SUMMARIES_DB;
+  if (envFlag !== undefined) {
+    const trimmed = envFlag.trim().toLowerCase();
+    if (!trimmed || trimmed === 'off' || trimmed === '0') {
+      return null;
+    }
+  }
+  const safeId = conversationId.trim();
+  if (!/^[a-zA-Z0-9_-]{8,128}$/.test(safeId)) {
+    return null;
+  }
+  const candidate = path.join(
+    os.homedir(),
+    '.gemini',
+    'antigravity',
+    'brain',
+    safeId,
+    '.system_generated',
+    'logs',
+    'transcript.jsonl',
+  );
+  try {
+    return fs.existsSync(candidate) ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface AntigravitySessionMetadata {
+  title?: string;
+  isSubagent: boolean;
+  parentConversationId?: string;
+}
+
+/**
+ * Reads official Antigravity sidebar conversation titles and subagent lineage
+ * (`parent_conversation_id`) from local `~/.gemini/antigravity/conversation_summaries.db`
+ * (read-only, <1ms, fail-open).
  *
  * For subagent sessions with an empty title and a `parent_conversation_id`,
  * falls back to `↳ <parent title>` so subagent runs stay recognizable in the dashboard.
  */
-export function lookupAntigravityConversationTitles(
+export function lookupAntigravitySessionMetadata(
   conversationIds: string[],
   explicitDbPath?: string,
-): Map<string, string> {
-  const result = new Map<string, string>();
+): Map<string, AntigravitySessionMetadata> {
+  const result = new Map<string, AntigravitySessionMetadata>();
   const uniqueIds = Array.from(new Set(conversationIds.map((id) => id.trim()).filter(Boolean)));
   if (uniqueIds.length === 0) return result;
 
@@ -53,21 +93,36 @@ export function lookupAntigravityConversationTitles(
 
     const missingParentLinks: Array<{ id: string; parentId: string }> = [];
     for (const row of rows) {
+      const parentId = row.parent_conversation_id?.trim() || undefined;
+      const isSubagent = Boolean(parentId);
       const clean = sanitizeSessionTitle(row.title);
       if (clean) {
-        result.set(row.conversation_id, clean);
-      } else if (row.parent_conversation_id && row.parent_conversation_id.trim()) {
+        result.set(row.conversation_id, {
+          title: clean,
+          isSubagent,
+          parentConversationId: parentId,
+        });
+      } else if (parentId) {
+        result.set(row.conversation_id, {
+          isSubagent: true,
+          parentConversationId: parentId,
+        });
         missingParentLinks.push({
           id: row.conversation_id,
-          parentId: row.parent_conversation_id.trim(),
+          parentId,
         });
+      } else if (isSubagent) {
+        result.set(row.conversation_id, { isSubagent: true });
       }
     }
 
     if (missingParentLinks.length > 0) {
       const parentIds = Array.from(new Set(missingParentLinks.map((item) => item.parentId)));
-      const unresolvedParents = parentIds.filter((pid) => !result.has(pid));
-      const parentTitleMap = new Map<string, string>(result);
+      const parentTitleMap = new Map<string, string>();
+      for (const [cid, meta] of result.entries()) {
+        if (meta.title) parentTitleMap.set(cid, meta.title);
+      }
+      const unresolvedParents = parentIds.filter((pid) => !parentTitleMap.has(pid));
 
       if (unresolvedParents.length > 0) {
         const parentPlaceholders = unresolvedParents.map(() => '?').join(', ');
@@ -92,7 +147,11 @@ export function lookupAntigravityConversationTitles(
         if (parentTitle) {
           const subLabel = sanitizeSessionTitle(`↳ ${parentTitle}`);
           if (subLabel) {
-            result.set(link.id, subLabel);
+            result.set(link.id, {
+              title: subLabel,
+              isSubagent: true,
+              parentConversationId: link.parentId,
+            });
           }
         }
       }
@@ -110,13 +169,34 @@ export function lookupAntigravityConversationTitles(
   return result;
 }
 
+export function lookupAntigravitySessionInfo(
+  conversationId: string,
+  explicitDbPath?: string,
+): AntigravitySessionMetadata | undefined {
+  return lookupAntigravitySessionMetadata([conversationId], explicitDbPath).get(
+    conversationId.trim(),
+  );
+}
+
+export function lookupAntigravityConversationTitles(
+  conversationIds: string[],
+  explicitDbPath?: string,
+): Map<string, string> {
+  const metaMap = lookupAntigravitySessionMetadata(conversationIds, explicitDbPath);
+  const result = new Map<string, string>();
+  for (const [id, meta] of metaMap.entries()) {
+    if (meta.title) {
+      result.set(id, meta.title);
+    }
+  }
+  return result;
+}
+
 export function lookupAntigravityConversationTitle(
   conversationId: string,
   explicitDbPath?: string,
 ): string | undefined {
-  return lookupAntigravityConversationTitles([conversationId], explicitDbPath).get(
-    conversationId.trim(),
-  );
+  return lookupAntigravitySessionInfo(conversationId, explicitDbPath)?.title;
 }
 
 /**
@@ -185,22 +265,46 @@ export function searchAntigravityConversationIdsByTitle(
 
 /**
  * Enriches Antigravity session records in-memory with their latest official
- * sidebar titles from Antigravity's local `conversation_summaries.db` in a single
- * batched read-only query (<1ms).
+ * sidebar titles and subagent lineage (`is_subagent`, `parent_session_id`)
+ * from Antigravity's local `conversation_summaries.db` in a single batched query (<1ms).
  */
 export function enrichSessionsWithAntigravityTitles<
-  T extends { id: string; agent: string; title?: string | null },
+  T extends {
+    id: string;
+    agent: string;
+    title?: string | null;
+    is_subagent?: number | boolean | null;
+    parent_session_id?: string | null;
+  },
 >(sessions: T[], explicitDbPath?: string): T[] {
   const agIds = sessions.filter((s) => s.agent === 'antigravity').map((s) => s.id);
   if (agIds.length === 0) return sessions;
 
-  const titleMap = lookupAntigravityConversationTitles(agIds, explicitDbPath);
-  if (titleMap.size === 0) return sessions;
+  const metaMap = lookupAntigravitySessionMetadata(agIds, explicitDbPath);
+  if (metaMap.size === 0) return sessions;
 
   return sessions.map((session) => {
     if (session.agent !== 'antigravity') return session;
-    const official = titleMap.get(session.id);
-    if (!official || official === session.title) return session;
-    return { ...session, title: official };
+    const meta = metaMap.get(session.id);
+    if (!meta) return session;
+
+    const nextTitle = meta.title ?? session.title;
+    const nextIsSubagent = meta.isSubagent ? 1 : (session.is_subagent ?? 0);
+    const nextParentId = meta.parentConversationId ?? session.parent_session_id ?? null;
+
+    if (
+      nextTitle === session.title &&
+      nextIsSubagent === (session.is_subagent ?? 0) &&
+      nextParentId === (session.parent_session_id ?? null)
+    ) {
+      return session;
+    }
+
+    return {
+      ...session,
+      title: nextTitle,
+      is_subagent: nextIsSubagent,
+      parent_session_id: nextParentId,
+    };
   });
 }

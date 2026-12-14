@@ -168,6 +168,14 @@ output_scanner:
   scan_prompt_injection: true
   severity: warn
 
+# Non-blocking /compact Context Advisor (detects heavy active context windows and auto-resets after /compact)
+context_advisor:
+  enabled: true
+  warn_tokens: 140000
+  critical_tokens: 200000
+  cooldown_tokens: 40000
+  fallback_warn_calls: 80
+
 # Optional fire-and-forget background webhook alerts (Slack, Discord, Telegram, or generic JSON)
 notifications:
   enabled: false

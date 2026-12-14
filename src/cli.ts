@@ -1,5 +1,6 @@
 import { parseArgs } from 'node:util';
 import type { AgentType } from './adapters/types.js';
+import { runAdviseCommand } from './commands/advise.js';
 import { runAllowOnceCommand } from './commands/allow-once.js';
 import { runCheckCommand } from './commands/check.js';
 import { runDoctorCommand } from './commands/doctor.js';
@@ -21,6 +22,7 @@ Commands:
   uninstall   Cleanly remove HookGuard hooks from agent configuration files
   check       Evaluate a PreToolUse hook payload from stdin and output JSON decision
   log         Record a PostToolUse hook payload from stdin to SQLite
+  advise      Non-blocking PreInvocation context advisor (suggests /compact when context is heavy)
   status      Display recent sessions, budget usage, blocked commands, and alerts
   doctor      Verify runtime, PATH, hook files, config validity, SQLite health, and run a self-test
   test        Dry-run rules against a command/file (--cmd / --file) or replay stored history (--replay)
@@ -140,6 +142,9 @@ async function main(): Promise<void> {
       break;
     case 'log':
       await runLogCommand({ adapter, configPath });
+      break;
+    case 'advise':
+      await runAdviseCommand({ adapter, configPath });
       break;
     case 'init':
       await runInitCommand({
