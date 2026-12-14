@@ -12,6 +12,10 @@ HookGuard runs locally as a synchronous lifecycle hook (**<50ms overhead**) in f
 
 ![HookGuard Terminal Demo](https://raw.githubusercontent.com/hediem/HookGuard/main/docs/screenshots/demo.gif)
 
+https://github.com/user-attachments/assets/5a20efa4-9153-403f-a22b-6ac67465f1b8
+
+
+
 ![HookGuard Overview Control Center](./docs/images/overview.png)
 
 ---
