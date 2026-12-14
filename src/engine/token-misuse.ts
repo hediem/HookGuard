@@ -51,7 +51,7 @@ export function evaluateTokenMisuse(
   // 1. Single-turn token spike check (works for both PreToolUse inputs and PostToolUse outputs)
   const stepTokens = estimate.inputTokens + estimate.outputTokens;
   if (stepTokens >= config.max_step_tokens) {
-    const spikeReason = `Token spike detected: single tool step estimated at ${stepTokens.toLocaleString()} tokens (limit: ${config.max_step_tokens.toLocaleString()}). Filter or paginate large outputs/files instead of flooding context.`;
+    const spikeReason = `Token spike detected: single tool step estimated at ${stepTokens.toLocaleString('en-US')} tokens (limit: ${config.max_step_tokens.toLocaleString('en-US')}). Filter or paginate large outputs/files instead of flooding context.`;
     alerts.push({
       type: 'token_spike',
       severity: config.spike_action === 'block' ? 'critical' : 'warn',
@@ -110,7 +110,7 @@ export function evaluateTokenMisuse(
       callsSinceCodeWrite >= config.zero_progress_call_threshold &&
       projectedTotalTokens >= config.zero_progress_token_threshold
     ) {
-      const misuseReason = `Behavioral token misuse detected: ${callsSinceCodeWrite} consecutive tool calls (${projectedTotalTokens.toLocaleString()} session tokens) with zero source-code edits. Make a concrete code change or stop instead of spinning.`;
+      const misuseReason = `Behavioral token misuse detected: ${callsSinceCodeWrite} consecutive tool calls (${projectedTotalTokens.toLocaleString('en-US')} session tokens) with zero source-code edits. Make a concrete code change or stop instead of spinning.`;
       alerts.push({
         type: 'token_misuse',
         severity: config.misuse_action === 'block' ? 'critical' : 'warn',

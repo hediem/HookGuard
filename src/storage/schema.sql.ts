@@ -18,6 +18,13 @@ CREATE TABLE IF NOT EXISTS sessions (
   budget_limit_usd REAL NOT NULL DEFAULT 5.0,
   extra_calls INTEGER NOT NULL DEFAULT 0,
   extra_budget_usd REAL NOT NULL DEFAULT 0.0,
+  active_context_tokens INTEGER NOT NULL DEFAULT 0,
+  compact_count INTEGER NOT NULL DEFAULT 0,
+  last_compact_warn_tokens INTEGER NOT NULL DEFAULT 0,
+  last_compact_marker TEXT,
+  transcript_path TEXT,
+  is_subagent INTEGER NOT NULL DEFAULT 0,
+  parent_session_id TEXT,
   usage_source TEXT NOT NULL DEFAULT 'estimated',
   usage_watermark_json TEXT,
   started_at INTEGER NOT NULL,
@@ -70,6 +77,7 @@ CREATE TABLE IF NOT EXISTS allow_once_grants (
 );
 
 CREATE INDEX IF NOT EXISTS idx_tool_events_session_time ON tool_events(session_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tool_events_created ON tool_events(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tool_events_call_id ON tool_events(session_id, tool_call_id);
 CREATE INDEX IF NOT EXISTS idx_tool_events_hash ON tool_events(session_id, normalized_hash, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tool_events_inflight ON tool_events(phase, action_type, completed_at, created_at DESC);

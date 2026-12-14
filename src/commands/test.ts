@@ -8,6 +8,8 @@ import { HookGuardRepository } from '../storage/repository.js';
 export interface RuleTestOptions {
   cmd?: string;
   file?: string;
+  mcp?: string;
+  argsJson?: string;
   action?: 'read' | 'write';
   replay?: boolean;
   sessionId?: string;
@@ -59,29 +61,40 @@ export function testSingleTarget(options: RuleTestOptions): SingleRuleTestResult
   const { config, configPath } = loadConfig(cwd, options.configPath);
 
   const isCommand = Boolean(options.cmd);
+  const isMcp = Boolean(options.mcp);
   const actionType: ActionType = isCommand
     ? 'shell'
-    : options.action === 'write'
-      ? 'file_write'
-      : 'file_read';
-  const target = (options.cmd ?? options.file ?? '').trim();
+    : isMcp
+      ? 'mcp'
+      : options.action === 'write'
+        ? 'file_write'
+        : 'file_read';
+  const target = (options.cmd ?? options.mcp ?? options.file ?? '').trim();
 
   const event: NormalizedHookEvent = {
     agent: 'generic',
     phase: 'pre',
     sessionId: 'rule-test-dry-run',
-    toolName: isCommand ? 'Bash' : actionType === 'file_write' ? 'write_file' : 'read_file',
+    toolName: isCommand
+      ? 'Bash'
+      : isMcp
+        ? 'call_mcp_tool'
+        : actionType === 'file_write'
+          ? 'write_file'
+          : 'read_file',
     actionType,
     target,
+    contentPreview: options.argsJson,
     cwd,
-    rawInputChars: target.length,
+    rawInputChars: target.length + (options.argsJson?.length ?? 0),
     rawOutputChars: 0,
     isError: false,
     timestamp: Date.now(),
   };
 
-  const canonicalPath = !isCommand && target ? resolveCanonicalPath(target, cwd) : undefined;
-  const candidatePaths = !isCommand && target ? getCandidateFilePaths(target, cwd) : undefined;
+  const isFileAction = actionType === 'file_read' || actionType === 'file_write';
+  const canonicalPath = isFileAction && target ? resolveCanonicalPath(target, cwd) : undefined;
+  const candidatePaths = isFileAction && target ? getCandidateFilePaths(target, cwd) : undefined;
 
   const evalResult = evaluateHookEvent(event, config, {
     recentEvents: [],
@@ -207,9 +220,9 @@ export async function runTestCommand(options: RuleTestOptions = {}): Promise<voi
     return;
   }
 
-  if (!options.cmd && !options.file) {
+  if (!options.cmd && !options.file && !options.mcp) {
     process.stderr.write(
-      'Usage: hookguard test --cmd "<command>" | --file "<path>" [--action read|write] | --replay [--session <id>] [--limit <n>]\n',
+      'Usage: hookguard test --cmd "<command>" | --file "<path>" [--action read|write] | --mcp "<server/tool>" [--args "<json>"] | --replay [--session <id>] [--limit <n>]\n',
     );
     process.exitCode = 1;
     return;

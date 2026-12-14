@@ -1,6 +1,9 @@
 import {
   extractPayloadSessionTitle,
+  extractToolOutputPreview,
   extractWriteContent,
+  pickString,
+  serializeBounded,
   type ActionType,
   type EvaluationResult,
   type HookAdapter,
@@ -71,6 +74,13 @@ export const windsurfAdapter: HookAdapter = {
       toolName = 'write_code';
       target = typeof toolInfo.file_path === 'string' ? toolInfo.file_path.trim() : '';
       contentPreview = extractWriteContent(toolInfo);
+    } else if (action === 'pre_mcp_tool_use' || action === 'post_mcp_tool_use') {
+      actionType = 'mcp';
+      const server = pickString(toolInfo, ['mcp_server_name', 'server_name', 'server']) ?? 'mcp';
+      const mcpTool = pickString(toolInfo, ['mcp_tool_name', 'tool_name', 'tool']) ?? 'mcp_tool';
+      toolName = `${server}/${mcpTool}`;
+      target = `${server}/${mcpTool}`;
+      contentPreview = serializeBounded(toolInfo.mcp_tool_arguments ?? toolInfo.arguments ?? toolInfo);
     }
 
     const cwd =
@@ -92,6 +102,7 @@ export const windsurfAdapter: HookAdapter = {
       actionType,
       target,
       contentPreview,
+      outputPreview: extractToolOutputPreview(toolInfo, payload),
       cwd,
       modelName: typeof payload.model === 'string' ? payload.model : undefined,
       rawInputChars: JSON.stringify(toolInfo).length,

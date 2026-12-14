@@ -5,14 +5,17 @@ import { afterEach, beforeEach } from 'vitest';
 
 let previousHome: string | undefined;
 let previousDb: string | undefined;
+let previousAgSummaries: string | undefined;
 let isolatedHomeDir: string | undefined;
 
 beforeEach(() => {
   previousHome = process.env.HOOKGUARD_HOME;
   previousDb = process.env.HOOKGUARD_DB;
+  previousAgSummaries = process.env.HOOKGUARD_ANTIGRAVITY_SUMMARIES_DB;
   isolatedHomeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hookguard-test-home-'));
   process.env.HOOKGUARD_HOME = isolatedHomeDir;
   process.env.HOOKGUARD_DB = path.join(isolatedHomeDir, 'data.db');
+  process.env.HOOKGUARD_ANTIGRAVITY_SUMMARIES_DB = 'off';
 });
 
 afterEach(() => {
@@ -26,6 +29,12 @@ afterEach(() => {
     delete process.env.HOOKGUARD_DB;
   } else {
     process.env.HOOKGUARD_DB = previousDb;
+  }
+
+  if (previousAgSummaries === undefined) {
+    delete process.env.HOOKGUARD_ANTIGRAVITY_SUMMARIES_DB;
+  } else {
+    process.env.HOOKGUARD_ANTIGRAVITY_SUMMARIES_DB = previousAgSummaries;
   }
 
   if (isolatedHomeDir && fs.existsSync(isolatedHomeDir)) {

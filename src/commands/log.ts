@@ -3,16 +3,21 @@ import type { AgentType } from '../adapters/types.js';
 import { getDefaultConfig } from '../config/defaults.js';
 import { loadConfig } from '../config/loader.js';
 import { estimateEventCost } from '../engine/budget.js';
+import { evaluateContextAdvisor } from '../engine/context-advisor.js';
 import { computeTargetHash } from '../engine/loop-detector.js';
+import { evaluatePostToolOutput } from '../engine/output-scanner.js';
 import { evaluateTokenMisuse } from '../engine/token-misuse.js';
 import {
   computeExactUsageDelta,
+  parseActiveContextFromJsonl,
   parseSessionTitleFromJsonl,
   parseSessionUsageFromJsonl,
   type UsageWatermark,
 } from '../engine/usage-ingestor.js';
 import { openDatabase } from '../storage/db.js';
 import { HookGuardRepository } from '../storage/repository.js';
+import { lookupAntigravitySessionInfo } from '../utils/antigravity-titles.js';
+import { dispatchWebhookNotification } from '../utils/notifier.js';
 import { readStdinJson } from '../utils/stdin.js';
 
 export interface LogCommandOptions {
@@ -46,8 +51,28 @@ export async function runLogCommand(options: LogCommandOptions = {}): Promise<vo
   try {
     const repo = new HookGuardRepository(db);
     const existingSession = repo.getSession(event.sessionId);
+    if (event.agent === 'antigravity') {
+      const agInfo = lookupAntigravitySessionInfo(event.sessionId);
+      if (agInfo?.title) {
+        event.sessionTitle = agInfo.title;
+        event.sessionTitleAuthoritative = true;
+      }
+      if (agInfo?.isSubagent) {
+        event.isSubagent = true;
+        event.parentSessionId = agInfo.parentConversationId ?? event.parentSessionId;
+      }
+    }
     if (!event.sessionTitle && event.transcriptPath && !existingSession?.title) {
       event.sessionTitle = parseSessionTitleFromJsonl(event.transcriptPath);
+    }
+    const isSubagent = Boolean(
+      event.isSubagent ||
+        existingSession?.is_subagent ||
+        existingSession?.parent_session_id ||
+        (event.sessionTitle ?? existingSession?.title ?? '').trim().startsWith('↳'),
+    );
+    if (isSubagent) {
+      event.isSubagent = true;
     }
     const normalizedHash = computeTargetHash(event.actionType, event.target);
     const rawStepEstimate = estimateEventCost(event, config.budget);
@@ -58,20 +83,23 @@ export async function runLogCommand(options: LogCommandOptions = {}): Promise<vo
       0,
       config.token_misuse,
     );
+    const outputScan = evaluatePostToolOutput(event, config.output_scanner, config.secret_dlp);
+    const webhookAlerts = [...postSpikeCheck.alerts, ...outputScan.alerts];
+    const postAlerts = [...webhookAlerts];
     let costEstimate = rawStepEstimate;
     let exactUsage: { watermarkJson: string; replaceSessionTotals?: boolean } | undefined;
 
     if (config.budget.exact_usage_ingestion && event.transcriptPath) {
-      const snapshot = parseSessionUsageFromJsonl(event.transcriptPath);
-      if (snapshot) {
-        let prevWatermark: UsageWatermark | undefined;
-        if (existingSession?.usage_watermark_json) {
-          try {
-            prevWatermark = JSON.parse(existingSession.usage_watermark_json) as UsageWatermark;
-          } catch {
-            prevWatermark = undefined;
-          }
+      let prevWatermark: UsageWatermark | undefined;
+      if (existingSession?.usage_watermark_json) {
+        try {
+          prevWatermark = JSON.parse(existingSession.usage_watermark_json) as UsageWatermark;
+        } catch {
+          prevWatermark = undefined;
         }
+      }
+      const snapshot = parseSessionUsageFromJsonl(event.transcriptPath, prevWatermark);
+      if (snapshot) {
         const deltaResult = computeExactUsageDelta(snapshot, prevWatermark, config.budget);
         costEstimate = deltaResult.delta;
         exactUsage = {
@@ -81,16 +109,60 @@ export async function runLogCommand(options: LogCommandOptions = {}): Promise<vo
       }
     }
 
+    const contextSnapshot = event.transcriptPath
+      ? parseActiveContextFromJsonl(event.transcriptPath)
+      : undefined;
+    const ctxEval = evaluateContextAdvisor({
+      config: config.context_advisor,
+      snapshot: contextSnapshot,
+      previousActiveTokens: existingSession?.active_context_tokens ?? 0,
+      previousCompactCount: existingSession?.compact_count ?? 0,
+      previousLastWarnTokens: existingSession?.last_compact_warn_tokens ?? 0,
+      previousCompactMarker: existingSession?.last_compact_marker ?? null,
+      fallbackStepTokens: costEstimate.inputTokens + costEstimate.outputTokens,
+      projectedCallCount: existingSession?.total_calls ?? 0,
+      // Antigravity delivers non-blocking chat advisories via PreInvocation (hookguard advise)
+      canEmitAdvisory: event.agent !== 'antigravity',
+      isSubagent,
+    });
+
+    if (ctxEval.shouldAdvise && ctxEval.alert) {
+      postAlerts.push(ctxEval.alert);
+    }
+
     repo.recordPostToolEvent(
       event,
       normalizedHash,
       costEstimate,
       config.budget.session_limit_usd,
       exactUsage,
-      postSpikeCheck.alerts,
+      postAlerts,
+      {
+        activeContextTokens: ctxEval.activeContextTokens,
+        compactCount: ctxEval.compactCount,
+        lastCompactWarnTokens: ctxEval.lastCompactWarnTokens,
+        lastCompactMarker: ctxEval.lastCompactMarker,
+      },
     );
 
-    const response = adapter.formatPostToolResponse();
+    if (webhookAlerts.length > 0) {
+      dispatchWebhookNotification(
+        event,
+        {
+          decision: 'warn',
+          reason: webhookAlerts[0]?.message,
+          matchedRuleId: webhookAlerts[0]?.ruleId,
+          alerts: webhookAlerts,
+          estimatedInputTokens: costEstimate.inputTokens,
+          estimatedCachedTokens: costEstimate.cachedInputTokens,
+          estimatedOutputTokens: costEstimate.outputTokens,
+          estimatedCostUsd: costEstimate.costUsd,
+        },
+        config.notifications,
+      );
+    }
+
+    const response = adapter.formatPostToolResponse(ctxEval.advisoryMessage);
     process.stdout.write(`${JSON.stringify(response)}\n`);
   } finally {
     db.close();

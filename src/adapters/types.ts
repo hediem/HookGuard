@@ -11,7 +11,7 @@ export type AgentType =
 
 export type HookPhase = 'pre' | 'post';
 
-export type ActionType = 'shell' | 'file_read' | 'file_write' | 'other';
+export type ActionType = 'shell' | 'file_read' | 'file_write' | 'mcp' | 'other';
 
 export type Decision = 'allow' | 'warn' | 'block';
 
@@ -20,13 +20,18 @@ export interface NormalizedHookEvent {
   phase: HookPhase;
   sessionId: string;
   sessionTitle?: string;
+  sessionTitleAuthoritative?: boolean;
+  isSubagent?: boolean;
+  parentSessionId?: string;
   toolCallId?: string;
   toolName: string;
   actionType: ActionType;
   target: string;
   contentPreview?: string;
+  outputPreview?: string;
   transcriptPath?: string;
   cwd: string;
+  workspacePaths?: string[];
   modelName?: string;
   rawInputChars: number;
   rawOutputChars: number;
@@ -48,7 +53,15 @@ export type AlertType =
   | 'concurrency_limit'
   | 'bloat_detected'
   | 'token_spike'
-  | 'token_misuse';
+  | 'token_misuse'
+  | 'workspace_jail'
+  | 'daily_budget_warn'
+  | 'daily_budget_exceeded'
+  | 'project_budget_warn'
+  | 'project_budget_exceeded'
+  | 'output_secret_leak'
+  | 'prompt_injection'
+  | 'compact_recommended';
 
 export type AlertSeverity = 'info' | 'warn' | 'critical';
 
@@ -76,11 +89,35 @@ export interface HookAdapter {
   readonly name: AgentType;
   matches(payload: Record<string, unknown>): boolean;
   parse(payload: Record<string, unknown>, phaseOverride?: HookPhase): NormalizedHookEvent;
-  formatPreToolResponse(result: EvaluationResult): Record<string, unknown>;
-  formatPostToolResponse(): Record<string, unknown>;
+  formatPreToolResponse(result: EvaluationResult, advisory?: string): Record<string, unknown>;
+  formatPostToolResponse(advisory?: string): Record<string, unknown>;
 }
 
 const MAX_CONTENT_PREVIEW_CHARS = 262_144;
+const MAX_OUTPUT_PREVIEW_CHARS = 65_536;
+
+export function serializeBounded(value: unknown, maxChars = MAX_CONTENT_PREVIEW_CHARS): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  const raw = typeof value === 'string' ? value : JSON.stringify(value);
+  if (!raw) return undefined;
+  return raw.length > maxChars ? raw.slice(0, maxChars) : raw;
+}
+
+export function extractToolOutputPreview(
+  ...records: Array<Record<string, unknown> | undefined>
+): string | undefined {
+  const keys = ['tool_response', 'output', 'stdout', 'result', 'response', 'postToolUse', 'error'];
+  for (const rec of records) {
+    if (!rec) continue;
+    for (const key of keys) {
+      if (rec[key] !== undefined && rec[key] !== null && rec[key] !== '') {
+        const preview = serializeBounded(rec[key], MAX_OUTPUT_PREVIEW_CHARS);
+        if (preview) return preview;
+      }
+    }
+  }
+  return undefined;
+}
 
 export function extractWriteContent(args: Record<string, unknown>): string | undefined {
   const direct = pickString(args, [
@@ -188,6 +225,46 @@ export function classifyToolAction(toolName: string, args: Record<string, unknow
   }
 
   const lower = toolName.toLowerCase();
+
+  // MCP tool invocations across Claude Code, Antigravity, Codex, Cline, Gemini CLI, OpenCode
+  if (lower === 'call_mcp_tool' || lower === 'use_mcp_tool') {
+    const server = pickString(args, ['ServerName', 'server_name', 'server']) ?? 'mcp';
+    const mcpTool = pickString(args, ['ToolName', 'tool_name', 'tool']) ?? toolName;
+    const mcpArgs = args.Arguments ?? args.arguments ?? args.parameters ?? args;
+    return {
+      actionType: 'mcp',
+      target: `${server.trim()}/${mcpTool.trim()}`,
+      contentPreview: serializeBounded(mcpArgs),
+    };
+  }
+  if (lower === 'read_resource' || lower === 'list_resources') {
+    const server = pickString(args, ['ServerName', 'server_name', 'server']) ?? 'mcp';
+    return {
+      actionType: 'mcp',
+      target: `${server.trim()}/${toolName.trim()}`,
+      contentPreview: serializeBounded(args),
+    };
+  }
+  if (lower.startsWith('mcp__')) {
+    const parts = toolName.slice(5).split('__');
+    const server = parts[0] || 'mcp';
+    const mcpTool = parts.slice(1).join('__') || toolName;
+    return {
+      actionType: 'mcp',
+      target: `${server}/${mcpTool}`,
+      contentPreview: serializeBounded(args),
+    };
+  }
+  if (lower.startsWith('mcp_') && toolName.split('_').length >= 3) {
+    const parts = toolName.slice(4).split('_');
+    const server = parts[0] || 'mcp';
+    const mcpTool = parts.slice(1).join('_') || toolName;
+    return {
+      actionType: 'mcp',
+      target: `${server}/${mcpTool}`,
+      contentPreview: serializeBounded(args),
+    };
+  }
 
   // Shell / terminal execution tools
   if (
@@ -352,4 +429,66 @@ export function extractPayloadSessionTitle(
     if (cleaned) return cleaned;
   }
   return undefined;
+}
+
+export function detectSubagentInfo(
+  payload?: Record<string, unknown>,
+  transcriptPath?: string,
+): { isSubagent: boolean; parentSessionId?: string } {
+  let parentSessionId: string | undefined;
+  let isSubagent = false;
+
+  if (payload) {
+    const parentCandidate = pickString(payload, [
+      'parentConversationId',
+      'parent_conversation_id',
+      'parentSessionId',
+      'parent_session_id',
+    ]);
+    if (parentCandidate && parentCandidate.trim()) {
+      parentSessionId = parentCandidate.trim();
+      isSubagent = true;
+    }
+
+    const rootConvId =
+      typeof payload.rootConversationId === 'string' ? payload.rootConversationId.trim() : '';
+    const convId =
+      typeof payload.conversationId === 'string' ? payload.conversationId.trim() : '';
+    if (rootConvId && convId && rootConvId !== convId) {
+      parentSessionId = parentSessionId ?? rootConvId;
+      isSubagent = true;
+    }
+
+    if (payload.isSubagent === true || payload.is_subagent === true) {
+      isSubagent = true;
+    }
+
+    const depth =
+      typeof payload.nestingDepth === 'number'
+        ? payload.nestingDepth
+        : typeof payload.nesting_depth === 'number'
+          ? payload.nesting_depth
+          : 0;
+    if (Number.isFinite(depth) && depth > 0) {
+      isSubagent = true;
+    }
+
+    // Claude Code subagent hooks include `agent_id` / `subagent_type` alongside parent `session_id`
+    if (
+      (typeof payload.agent_id === 'string' && payload.agent_id.trim().length > 0) ||
+      payload.hook_event_name === 'SubagentStop' ||
+      payload.hook_event_name === 'SubagentStart'
+    ) {
+      isSubagent = true;
+    }
+  }
+
+  if (transcriptPath) {
+    const normalized = transcriptPath.replace(/\\/g, '/');
+    if (/\/subagents\/[^/]+\.jsonl$/i.test(normalized)) {
+      isSubagent = true;
+    }
+  }
+
+  return { isSubagent, parentSessionId };
 }

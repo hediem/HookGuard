@@ -20,11 +20,13 @@ mode: enforce
 #                 WIP discard, VRT snapshot edits, and docker volume prune)
 #   - database-safe: blocks DROP TABLE/DATABASE, TRUNCATE, DELETE without WHERE, prisma migrate reset
 #   - cloud-safe: blocks terraform destroy, kubectl delete ns/--all, aws s3 rm --recursive, docker compose down -v
+#   - mcp-safe: blocks destructive SQL & delete/destroy mutations via MCP tools, warns on external email/billing MCP calls
 presets:
   - recommended
   # - autonomous
   # - database-safe
   # - cloud-safe
+  # - mcp-safe
 
 # Custom security rules (evaluated in order; first matching block/warn/allow wins)
 # Set optional "locked: true" in a shared base policy to prevent child configs from overriding a rule
@@ -90,6 +92,9 @@ loop_detection:
 budget:
   enabled: true
   session_limit_usd: 5.0
+  # Optional aggregate caps across all sessions today or across an entire project/worktree repo
+  # daily_limit_usd: 25.0
+  # project_limit_usd: 50.0
   warn_at_percent: 80
   block_at_percent: 100
   on_exceed: block
@@ -129,6 +134,7 @@ secret_dlp:
   action: block
   scan_file_writes: true
   scan_shell_commands: true
+  scan_mcp_calls: true
   entropy_detection: false
   entropy_threshold: 4.5
   allowlist_patterns: []
@@ -146,6 +152,29 @@ token_misuse:
   zero_progress_token_threshold: 80000
   misuse_action: block
   warn_cooldown_calls: 15
+
+# Optional Workspace Jail (confines file_read / file_write to workspace & git worktree roots)
+workspace_jail:
+  enabled: false
+  action: block
+  allow_reads_outside: false
+  allow_agent_dirs: true
+  allowed_paths: []
+
+# Fast (<2ms) PostToolUse output scanner for leaked secrets and indirect prompt-injection / invisible Unicode
+output_scanner:
+  enabled: true
+  scan_secrets: true
+  scan_prompt_injection: true
+  severity: warn
+
+# Non-blocking /compact Context Advisor (detects heavy active context windows and auto-resets after /compact)
+context_advisor:
+  enabled: true
+  warn_tokens: 140000
+  critical_tokens: 200000
+  cooldown_tokens: 40000
+  fallback_warn_calls: 80
 
 # Optional fire-and-forget background webhook alerts (Slack, Discord, Telegram, or generic JSON)
 notifications:

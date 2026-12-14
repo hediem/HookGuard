@@ -169,7 +169,7 @@ describe('1. Token Spike & Progress-Aware Behavioral Misuse Detector', () => {
       const repo = new HookGuardRepository(db);
       const record = (
         toolName: string,
-        actionType: 'shell' | 'file_read' | 'file_write' | 'other',
+        actionType: 'shell' | 'file_read' | 'file_write' | 'mcp' | 'other',
         target: string,
         decision: 'allow' | 'block' = 'allow',
       ) => {

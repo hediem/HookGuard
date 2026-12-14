@@ -115,14 +115,70 @@ function installClaudeCodeHooks(settingsPath: string): boolean {
 
 function installAntigravityHooks(hooksPath: string): boolean {
   const doc = readJsonOrEmpty(hooksPath);
-  const existing = doc.hookguard;
+  const existing =
+    typeof doc.hookguard === 'object' && doc.hookguard !== null && !Array.isArray(doc.hookguard)
+      ? { ...(doc.hookguard as Record<string, unknown>) }
+      : null;
 
-  if (existing && typeof existing === 'object' && hasHookGuardCommand([existing])) {
-    return false;
+  if (existing) {
+    let changed = false;
+    if (!hasHookGuardCommand(existing.PreInvocation)) {
+      const list = Array.isArray(existing.PreInvocation) ? [...existing.PreInvocation] : [];
+      list.push({
+        type: 'command',
+        command: 'hookguard advise --adapter antigravity',
+        timeout: 5,
+      });
+      existing.PreInvocation = list;
+      changed = true;
+    }
+    if (!hasHookGuardCommand(existing.PreToolUse)) {
+      const list = Array.isArray(existing.PreToolUse) ? [...existing.PreToolUse] : [];
+      list.push({
+        matcher: '*',
+        hooks: [
+          {
+            type: 'command',
+            command: 'hookguard check --adapter antigravity',
+            timeout: 10,
+          },
+        ],
+      });
+      existing.PreToolUse = list;
+      changed = true;
+    }
+    if (!hasHookGuardCommand(existing.PostToolUse)) {
+      const list = Array.isArray(existing.PostToolUse) ? [...existing.PostToolUse] : [];
+      list.push({
+        matcher: '*',
+        hooks: [
+          {
+            type: 'command',
+            command: 'hookguard log --adapter antigravity',
+            timeout: 10,
+          },
+        ],
+      });
+      existing.PostToolUse = list;
+      changed = true;
+    }
+    if (!changed) {
+      return false;
+    }
+    doc.hookguard = existing;
+    writeJsonPretty(hooksPath, doc);
+    return true;
   }
 
   doc.hookguard = {
     enabled: true,
+    PreInvocation: [
+      {
+        type: 'command',
+        command: 'hookguard advise --adapter antigravity',
+        timeout: 5,
+      },
+    ],
     PreToolUse: [
       {
         matcher: '*',

@@ -1,6 +1,7 @@
 import {
   classifyToolAction,
   extractPayloadSessionTitle,
+  extractToolOutputPreview,
   type EvaluationResult,
   type HookAdapter,
   type HookPhase,
@@ -74,6 +75,7 @@ export const geminiCliAdapter: HookAdapter = {
       actionType,
       target,
       contentPreview,
+      outputPreview: extractToolOutputPreview(payload),
       transcriptPath,
       cwd,
       modelName: typeof payload.model === 'string' ? payload.model : undefined,
@@ -86,7 +88,7 @@ export const geminiCliAdapter: HookAdapter = {
     };
   },
 
-  formatPreToolResponse(result: EvaluationResult): Record<string, unknown> {
+  formatPreToolResponse(result: EvaluationResult, advisory?: string): Record<string, unknown> {
     const decision =
       result.decision === 'block'
         ? 'deny'
@@ -97,10 +99,26 @@ export const geminiCliAdapter: HookAdapter = {
     if (result.reason) {
       response.reason = `[HookGuard] ${result.reason}`;
     }
+    if (advisory && result.decision === 'allow') {
+      response.systemMessage = advisory;
+      response.hookSpecificOutput = {
+        hookEventName: 'BeforeTool',
+        additionalContext: advisory,
+      };
+    }
     return response;
   },
 
-  formatPostToolResponse(): Record<string, unknown> {
+  formatPostToolResponse(advisory?: string): Record<string, unknown> {
+    if (advisory) {
+      return {
+        systemMessage: advisory,
+        hookSpecificOutput: {
+          hookEventName: 'AfterTool',
+          additionalContext: advisory,
+        },
+      };
+    }
     return {};
   },
 };

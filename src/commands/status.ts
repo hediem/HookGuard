@@ -1,6 +1,7 @@
 import { loadConfig } from '../config/loader.js';
 import { openDatabase, resolveDatabasePath } from '../storage/db.js';
 import { HookGuardRepository } from '../storage/repository.js';
+import { enrichSessionsWithAntigravityTitles } from '../utils/antigravity-titles.js';
 
 export interface StatusCommandOptions {
   json?: boolean;
@@ -29,7 +30,7 @@ export async function runStatusCommand(options: StatusCommandOptions = {}): Prom
   try {
     const repo = new HookGuardRepository(db);
     const overview = repo.getOverviewStats();
-    const sessions = repo.listSessions(limit);
+    const sessions = enrichSessionsWithAntigravityTitles(repo.listSessions(limit));
     const projects = repo.listProjectRollups(10);
     const alerts = repo.listAlerts({ limit: 5 });
 

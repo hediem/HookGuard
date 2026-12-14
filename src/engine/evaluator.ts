@@ -1,21 +1,38 @@
-import type { Decision, EvaluationAlert, EvaluationResult, NormalizedHookEvent } from '../adapters/types.js';
+import {
+  isBookkeepingOrMetaTool,
+  type Decision,
+  type EvaluationAlert,
+  type EvaluationResult,
+  type NormalizedHookEvent,
+} from '../adapters/types.js';
 import { resolveEffectiveRules } from '../config/defaults.js';
 import type { HookGuardConfig } from '../config/schema.js';
 import { evaluateBloatDetection } from './bloat-detector.js';
-import { estimateEventCost, evaluateBudget, evaluateTurnBudget } from './budget.js';
+import {
+  estimateEventCost,
+  evaluateBudget,
+  evaluateScopedBudget,
+  evaluateTurnBudget,
+} from './budget.js';
 import { type ActiveInFlightCommand, evaluateConcurrencyGuard } from './concurrency.js';
 import { evaluateLoopDetection, type HistoricalToolEvent } from './loop-detector.js';
 import { evaluateSecurityRules } from './rules.js';
 import { evaluateSecretDlp } from './secret-dlp.js';
 import { evaluateTokenMisuse } from './token-misuse.js';
+import { evaluateWorkspaceJail } from './workspace-jail.js';
 
 export interface EvaluationContext {
   recentEvents: HistoricalToolEvent[];
   sessionSpentUsd: number;
   sessionAlreadyWarned: boolean;
   sessionCallCount?: number;
+  sessionOperationalCallCount?: number;
   sessionTotalTokens?: number;
   sessionTurnAlreadyWarned?: boolean;
+  dailySpentUsd?: number;
+  dailyAlreadyWarned?: boolean;
+  projectSpentUsd?: number;
+  projectAlreadyWarned?: boolean;
   activeInFlightCommands?: ActiveInFlightCommand[];
 }
 
@@ -70,7 +87,14 @@ export function evaluateHookEvent(
     }
   }
 
-  // 2. Secret / PII DLP scanner on file_write content and shell arguments
+  // 2. Optional Workspace Jail boundary enforcement
+  const jailResult = evaluateWorkspaceJail(event, config.workspace_jail);
+  if (jailResult.triggered && jailResult.decision && jailResult.reason) {
+    if (jailResult.alert) alerts.push(jailResult.alert);
+    applyCandidate(jailResult.decision, jailResult.reason, jailResult.alert?.ruleId);
+  }
+
+  // 3. Secret / PII DLP scanner on file_write content, shell arguments, and MCP payloads
   const dlpResult = evaluateSecretDlp(event, config.secret_dlp);
   if (dlpResult.triggered && dlpResult.decision && dlpResult.reason) {
     if (dlpResult.alert) alerts.push(dlpResult.alert);
@@ -141,17 +165,51 @@ export function evaluateHookEvent(
     applyCandidate(budgetResult.decision, budgetResult.reason, budgetResult.alert?.ruleId);
   }
 
-  // 6. Session turn/call count budget check
-  const turnResult = evaluateTurnBudget(
-    sessionCallCount,
-    config.budget,
-    context.sessionTurnAlreadyWarned ?? false,
-  );
-  if (turnResult.alert) {
-    alerts.push(turnResult.alert);
+  // 6. Session turn/call count budget check (exclude UI/meta/bookkeeping tools)
+  if (!isBookkeepingOrMetaTool(event.toolName, event.actionType, event.target)) {
+    const turnCallCount = context.sessionOperationalCallCount ?? sessionCallCount;
+    const turnResult = evaluateTurnBudget(
+      turnCallCount,
+      config.budget,
+      context.sessionTurnAlreadyWarned ?? false,
+    );
+    if (turnResult.alert) {
+      alerts.push(turnResult.alert);
+    }
+    if (turnResult.decision && turnResult.reason) {
+      applyCandidate(turnResult.decision, turnResult.reason, turnResult.alert?.ruleId);
+    }
   }
-  if (turnResult.decision && turnResult.reason) {
-    applyCandidate(turnResult.decision, turnResult.reason, turnResult.alert?.ruleId);
+
+  // 7. Daily & Project aggregate budget caps
+  if (config.budget.daily_limit_usd) {
+    const dailyResult = evaluateScopedBudget({
+      scope: 'daily',
+      currentSpentUsd: context.dailySpentUsd ?? 0,
+      projectedStepCostUsd: estimate.costUsd,
+      limitUsd: config.budget.daily_limit_usd,
+      config: config.budget,
+      alreadyWarned: context.dailyAlreadyWarned ?? false,
+    });
+    if (dailyResult.alert) alerts.push(dailyResult.alert);
+    if (dailyResult.decision && dailyResult.reason) {
+      applyCandidate(dailyResult.decision, dailyResult.reason, dailyResult.alert?.ruleId);
+    }
+  }
+
+  if (config.budget.project_limit_usd) {
+    const projResult = evaluateScopedBudget({
+      scope: 'project',
+      currentSpentUsd: context.projectSpentUsd ?? 0,
+      projectedStepCostUsd: estimate.costUsd,
+      limitUsd: config.budget.project_limit_usd,
+      config: config.budget,
+      alreadyWarned: context.projectAlreadyWarned ?? false,
+    });
+    if (projResult.alert) alerts.push(projResult.alert);
+    if (projResult.decision && projResult.reason) {
+      applyCandidate(projResult.decision, projResult.reason, projResult.alert?.ruleId);
+    }
   }
 
   // Audit mode logs alerts without blocking/prompting

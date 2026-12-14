@@ -1,6 +1,7 @@
 import {
   classifyToolAction,
   extractPayloadSessionTitle,
+  extractToolOutputPreview,
   type EvaluationResult,
   type HookAdapter,
   type HookPhase,
@@ -111,6 +112,7 @@ export const codexAdapter: HookAdapter = {
       actionType,
       target,
       contentPreview,
+      outputPreview: extractToolOutputPreview(payload),
       transcriptPath,
       cwd,
       modelName,
@@ -122,7 +124,7 @@ export const codexAdapter: HookAdapter = {
     };
   },
 
-  formatPreToolResponse(result: EvaluationResult): Record<string, unknown> {
+  formatPreToolResponse(result: EvaluationResult, advisory?: string): Record<string, unknown> {
     const decision =
       result.decision === 'block'
         ? 'deny'
@@ -134,10 +136,24 @@ export const codexAdapter: HookAdapter = {
     if (result.reason) {
       response.reason = `[HookGuard] ${result.reason}`;
     }
+    if (advisory && result.decision === 'allow') {
+      response.hookSpecificOutput = {
+        hookEventName: 'PreToolUse',
+        additionalContext: advisory,
+      };
+    }
     return response;
   },
 
-  formatPostToolResponse(): Record<string, unknown> {
+  formatPostToolResponse(advisory?: string): Record<string, unknown> {
+    if (advisory) {
+      return {
+        hookSpecificOutput: {
+          hookEventName: 'PostToolUse',
+          additionalContext: advisory,
+        },
+      };
+    }
     return {};
   },
 };

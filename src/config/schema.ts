@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const RuleTargetSchema = z.enum(['command', 'file_read', 'file_write', 'any']);
+export const RuleTargetSchema = z.enum(['command', 'file_read', 'file_write', 'mcp', 'any']);
 export const RuleActionSchema = z.enum(['block', 'warn', 'allow']);
 
 export const RuleMatchSchema = z
@@ -8,13 +8,14 @@ export const RuleMatchSchema = z
     regex: z.string().min(1).optional(),
     prefix: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]).optional(),
     glob: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]).optional(),
+    args_regex: z.string().min(1).optional(),
     case_sensitive: z.boolean().default(false),
   })
   .superRefine((m, ctx) => {
-    if (!m.regex && !m.prefix && !m.glob) {
+    if (!m.regex && !m.prefix && !m.glob && !m.args_regex) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: 'Rule match must specify at least one of regex, prefix, or glob',
+        message: 'Rule match must specify at least one of regex, prefix, glob, or args_regex',
       });
     }
     if (m.regex) {
@@ -25,6 +26,17 @@ export const RuleMatchSchema = z
           code: z.ZodIssueCode.custom,
           path: ['regex'],
           message: `Invalid regex pattern: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+    if (m.args_regex) {
+      try {
+        new RegExp(m.args_regex, m.case_sensitive ? '' : 'i');
+      } catch (err) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['args_regex'],
+          message: `Invalid args_regex pattern: ${err instanceof Error ? err.message : String(err)}`,
         });
       }
     }
@@ -63,6 +75,8 @@ export const BudgetEstimationSchema = z.object({
 export const BudgetSchema = z.object({
   enabled: z.boolean().default(true),
   session_limit_usd: z.number().positive().default(5.0),
+  daily_limit_usd: z.number().positive().optional(),
+  project_limit_usd: z.number().positive().optional(),
   warn_at_percent: z.number().min(1).max(100).default(80),
   block_at_percent: z.number().min(1).max(200).default(100),
   on_exceed: z.enum(['block', 'warn']).default('block'),
@@ -118,6 +132,7 @@ export const SecretDlpSchema = z
     action: z.enum(['block', 'warn']).default('block'),
     scan_file_writes: z.boolean().default(true),
     scan_shell_commands: z.boolean().default(true),
+    scan_mcp_calls: z.boolean().default(true),
     entropy_detection: z.boolean().default(false),
     entropy_threshold: z.number().min(3.0).max(6.0).default(4.5),
     allowlist_patterns: z.array(z.string().min(1)).default([]),
@@ -165,13 +180,36 @@ export const NotificationsSchema = z.object({
   telegram_chat_id: z.string().optional(),
 });
 
+export const WorkspaceJailSchema = z.object({
+  enabled: z.boolean().default(false),
+  action: z.enum(['block', 'warn']).default('block'),
+  allow_reads_outside: z.boolean().default(false),
+  allow_agent_dirs: z.boolean().default(true),
+  allowed_paths: z.array(z.string().min(1)).default([]),
+});
+
+export const OutputScannerSchema = z.object({
+  enabled: z.boolean().default(true),
+  scan_secrets: z.boolean().default(true),
+  scan_prompt_injection: z.boolean().default(true),
+  severity: z.enum(['warn', 'critical']).default('warn'),
+});
+
+export const ContextAdvisorSchema = z.object({
+  enabled: z.boolean().default(true),
+  warn_tokens: z.number().int().min(1000).default(140000),
+  critical_tokens: z.number().int().min(2000).default(200000),
+  cooldown_tokens: z.number().int().min(1000).default(40000),
+  fallback_warn_calls: z.number().int().min(5).default(80),
+});
+
 export const HookGuardConfigSchema = z.object({
   version: z.literal(1).default(1),
   extends: z.union([z.string().min(1), z.array(z.string().min(1))]).optional(),
   mode: z.enum(['enforce', 'audit']).default('enforce'),
   retention_days: z.number().int().min(1).max(3650).optional(),
   presets: z
-    .array(z.enum(['recommended', 'autonomous', 'database-safe', 'cloud-safe']))
+    .array(z.enum(['recommended', 'autonomous', 'database-safe', 'cloud-safe', 'mcp-safe']))
     .default(['recommended']),
   rules: z.array(RuleSchema).default([]),
   loop_detection: LoopDetectionSchema.default({}),
@@ -180,6 +218,9 @@ export const HookGuardConfigSchema = z.object({
   bloat_detection: BloatDetectionSchema.default({}),
   secret_dlp: SecretDlpSchema.default({}),
   token_misuse: TokenMisuseSchema.default({}),
+  workspace_jail: WorkspaceJailSchema.default({}),
+  output_scanner: OutputScannerSchema.default({}),
+  context_advisor: ContextAdvisorSchema.default({}),
   notifications: NotificationsSchema.default({}),
   ui: UiConfigSchema.default({}),
 });
@@ -193,6 +234,9 @@ export type ConcurrencyGuardConfig = z.infer<typeof ConcurrencyGuardSchema>;
 export type BloatDetectionConfig = z.infer<typeof BloatDetectionSchema>;
 export type SecretDlpConfig = z.infer<typeof SecretDlpSchema>;
 export type TokenMisuseConfig = z.infer<typeof TokenMisuseSchema>;
+export type WorkspaceJailConfig = z.infer<typeof WorkspaceJailSchema>;
+export type OutputScannerConfig = z.infer<typeof OutputScannerSchema>;
+export type ContextAdvisorConfig = z.infer<typeof ContextAdvisorSchema>;
 export type NotificationsConfig = z.infer<typeof NotificationsSchema>;
 export type UiConfig = z.infer<typeof UiConfigSchema>;
 export type HookGuardConfig = z.infer<typeof HookGuardConfigSchema>;

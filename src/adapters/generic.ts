@@ -1,6 +1,7 @@
 import {
   classifyToolAction,
   extractPayloadSessionTitle,
+  extractToolOutputPreview,
   type EvaluationResult,
   type HookAdapter,
   type HookPhase,
@@ -69,6 +70,7 @@ export const genericAdapter: HookAdapter = {
       actionType,
       target,
       contentPreview,
+      outputPreview: extractToolOutputPreview(payload),
       cwd,
       modelName: typeof payload.model === 'string' ? payload.model : undefined,
       rawInputChars: JSON.stringify(args).length,

@@ -187,3 +187,75 @@ export function evaluateTurnBudget(
 
   return { status: 'ok', utilizationPercent };
 }
+
+export function evaluateScopedBudget(options: {
+  scope: 'daily' | 'project';
+  currentSpentUsd: number;
+  projectedStepCostUsd: number;
+  limitUsd?: number;
+  config: BudgetConfig;
+  alreadyWarned: boolean;
+}): BudgetCheckResult {
+  const { scope, currentSpentUsd, projectedStepCostUsd, limitUsd, config, alreadyWarned } = options;
+  if (!config.enabled || !limitUsd || limitUsd <= 0) {
+    return { status: 'ok', utilizationPercent: 0 };
+  }
+
+  const totalProjected = currentSpentUsd + projectedStepCostUsd;
+  const utilizationPercent = Number(((totalProjected / limitUsd) * 100).toFixed(1));
+  const label = scope === 'daily' ? 'Daily' : 'Project';
+
+  if (utilizationPercent >= config.block_at_percent) {
+    const baseReason = `${label} budget exceeded: $${totalProjected.toFixed(4)} / $${limitUsd.toFixed(2)} (${utilizationPercent}%).`;
+    const reason = config.safe_pause_guidance ? `${baseReason}${SAFE_PAUSE_HINT}` : baseReason;
+    return {
+      status: 'exceeded',
+      decision: config.on_exceed,
+      reason,
+      utilizationPercent,
+      alert: {
+        type: scope === 'daily' ? 'daily_budget_exceeded' : 'project_budget_exceeded',
+        severity: config.on_exceed === 'block' ? 'critical' : 'warn',
+        ruleId: scope === 'daily' ? 'budget-daily-limit-exceeded' : 'budget-project-limit-exceeded',
+        title: `${label} budget exceeded`,
+        message: reason,
+        metadata: {
+          scope,
+          spentUsd: totalProjected,
+          limitUsd,
+          utilizationPercent,
+        },
+      },
+    };
+  }
+
+  if (utilizationPercent >= config.warn_at_percent) {
+    const reason = `${label} budget warning: $${totalProjected.toFixed(4)} / $${limitUsd.toFixed(2)} (${utilizationPercent}%).`;
+    return {
+      status: 'warn',
+      decision: alreadyWarned ? undefined : 'warn',
+      reason: alreadyWarned ? undefined : reason,
+      utilizationPercent,
+      alert: alreadyWarned
+        ? undefined
+        : {
+            type: scope === 'daily' ? 'daily_budget_warn' : 'project_budget_warn',
+            severity: 'warn',
+            ruleId:
+              scope === 'daily'
+                ? 'budget-daily-threshold-warning'
+                : 'budget-project-threshold-warning',
+            title: `${label} budget threshold reached`,
+            message: reason,
+            metadata: {
+              scope,
+              spentUsd: totalProjected,
+              limitUsd,
+              utilizationPercent,
+            },
+          },
+    };
+  }
+
+  return { status: 'ok', utilizationPercent };
+}

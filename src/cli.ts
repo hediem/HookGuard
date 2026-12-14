@@ -1,5 +1,6 @@
 import { parseArgs } from 'node:util';
 import type { AgentType } from './adapters/types.js';
+import { runAdviseCommand } from './commands/advise.js';
 import { runAllowOnceCommand } from './commands/allow-once.js';
 import { runCheckCommand } from './commands/check.js';
 import { runDoctorCommand } from './commands/doctor.js';
@@ -21,6 +22,7 @@ Commands:
   uninstall   Cleanly remove HookGuard hooks from agent configuration files
   check       Evaluate a PreToolUse hook payload from stdin and output JSON decision
   log         Record a PostToolUse hook payload from stdin to SQLite
+  advise      Non-blocking PreInvocation context advisor (suggests /compact when context is heavy)
   status      Display recent sessions, budget usage, blocked commands, and alerts
   doctor      Verify runtime, PATH, hook files, config validity, SQLite health, and run a self-test
   test        Dry-run rules against a command/file (--cmd / --file) or replay stored history (--replay)
@@ -35,6 +37,8 @@ Options:
   --config <path>    Path to hookguard.yaml
   --cmd <command>    Shell command for "hookguard test" or "hookguard allow-once"
   --file <path>      File path for "hookguard test" or "hookguard allow-once"
+  --mcp <server/tool> MCP tool target for "hookguard test" or "hookguard allow-once"
+  --args <json>      Serialized JSON arguments for "hookguard test --mcp"
   --action <type>    File action for --file: read | write (default: read)
   --ttl <seconds>    Lease expiration in seconds for "hookguard allow-once" (default: 300)
   --calls <number>   Extra tool calls to add for "hookguard session extend" (default: 100)
@@ -97,6 +101,8 @@ async function main(): Promise<void> {
       config: { type: 'string' },
       cmd: { type: 'string' },
       file: { type: 'string' },
+      mcp: { type: 'string' },
+      args: { type: 'string' },
       action: { type: 'string' },
       ttl: { type: 'string' },
       calls: { type: 'string' },
@@ -117,7 +123,7 @@ async function main(): Promise<void> {
   });
 
   if (values.version) {
-    process.stdout.write('hookguard 0.4.3\n');
+    process.stdout.write('hookguard 0.5.0\n');
     return;
   }
 
@@ -136,6 +142,9 @@ async function main(): Promise<void> {
       break;
     case 'log':
       await runLogCommand({ adapter, configPath });
+      break;
+    case 'advise':
+      await runAdviseCommand({ adapter, configPath });
       break;
     case 'init':
       await runInitCommand({
@@ -169,6 +178,8 @@ async function main(): Promise<void> {
       await runTestCommand({
         cmd: typeof values.cmd === 'string' ? values.cmd : undefined,
         file: typeof values.file === 'string' ? values.file : undefined,
+        mcp: typeof values.mcp === 'string' ? values.mcp : undefined,
+        argsJson: typeof values.args === 'string' ? values.args : undefined,
         action: values.action === 'write' ? 'write' : 'read',
         replay: Boolean(values.replay),
         sessionId: typeof values.session === 'string' ? values.session : undefined,
@@ -181,6 +192,7 @@ async function main(): Promise<void> {
       await runAllowOnceCommand({
         cmd: typeof values.cmd === 'string' ? values.cmd : undefined,
         file: typeof values.file === 'string' ? values.file : undefined,
+        mcp: typeof values.mcp === 'string' ? values.mcp : undefined,
         action: values.action === 'write' ? 'write' : 'read',
         ttlSeconds: typeof values.ttl === 'string' ? Number(values.ttl) : undefined,
         json: Boolean(values.json),
