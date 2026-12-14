@@ -51,7 +51,10 @@ export async function runLogCommand(options: LogCommandOptions = {}): Promise<vo
   try {
     const repo = new HookGuardRepository(db);
     const existingSession = repo.getSession(event.sessionId);
-    if (event.agent === 'antigravity') {
+    if (
+      event.agent === 'antigravity' &&
+      (!existingSession || !existingSession.title || existingSession.total_calls <= 3)
+    ) {
       const agInfo = lookupAntigravitySessionInfo(event.sessionId);
       if (agInfo?.title) {
         event.sessionTitle = agInfo.title;
@@ -162,7 +165,12 @@ export async function runLogCommand(options: LogCommandOptions = {}): Promise<vo
       );
     }
 
-    const response = adapter.formatPostToolResponse(ctxEval.advisoryMessage);
+    const advisories = [outputScan.advisoryMessage, ctxEval.advisoryMessage].filter(
+      (msg): msg is string => Boolean(msg),
+    );
+    const response = adapter.formatPostToolResponse(
+      advisories.length > 0 ? advisories.join('\n\n') : undefined,
+    );
     process.stdout.write(`${JSON.stringify(response)}\n`);
   } finally {
     db.close();

@@ -169,7 +169,9 @@ export function evaluateContextAdvisor(input: ContextAdvisorInput): ContextAdvis
 
   const advisoryMessage = buildInlineCompactAdvisoryMessage(effectiveTokensForWarn, isCritical);
   const kLabel = formatCompactTokensK(effectiveTokensForWarn);
-  const warnLabel = formatCompactTokensK(config.warn_tokens);
+  const thresholdLabel = formatCompactTokensK(
+    isCritical ? config.critical_tokens : config.warn_tokens,
+  );
 
   const alert: EvaluationAlert = {
     type: 'compact_recommended',
@@ -178,7 +180,7 @@ export function evaluateContextAdvisor(input: ContextAdvisorInput): ContextAdvis
     title: isCritical
       ? 'Critical active context — run /compact'
       : 'Heavy active context — /compact recommended',
-    message: `Active context window reached ~${kLabel} tokens (threshold: ${warnLabel}). Run /compact to compress context and speed up agent replies.`,
+    message: `Active context window reached ~${kLabel} tokens (threshold: ${thresholdLabel}). Run /compact to compress context and speed up agent replies.`,
     metadata: {
       activeContextTokens: effectiveTokensForWarn,
       warnTokens: config.warn_tokens,

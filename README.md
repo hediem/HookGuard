@@ -6,7 +6,7 @@
 [![npm downloads](https://img.shields.io/npm/dm/hookguard-cli.svg)](https://www.npmjs.com/package/hookguard-cli)
 [![License: MIT](https://img.shields.io/badge/License-MIT-indigo.svg)](./LICENSE)
 [![Node >= 22.5](https://img.shields.io/badge/Node-%3E%3D22.5-emerald.svg)](https://nodejs.org/)
-[![Tests](https://img.shields.io/badge/Tests-125%20passing-brightgreen.svg)](#development--contributing)
+[![Tests](https://img.shields.io/badge/Tests-131%20passing-brightgreen.svg)](#development--contributing)
 
 HookGuard runs locally as a synchronous lifecycle hook (**<50ms overhead**) in front of **8 AI coding agents** — **Claude Code**, **Antigravity**, **Cursor**, **OpenAI Codex CLI**, **Gemini CLI**, **OpenCode**, **Windsurf**, and **Cline / Roo Code**. It stops destructive commands, blocks secret leaks via Secret/PII DLP and canonical `realpath` symlink checks, catches unproductive retry loops before they burn your token budget, advises non-blockingly when heavy active context windows need `/compact`, and gives you a live SSE local control center over SQLite.
 
@@ -29,6 +29,7 @@ https://github.com/user-attachments/assets/5a20efa4-9153-403f-a22b-6ac67465f1b8
 | **[Rules, DLP & Sandbox](./docs/rules-and-sandbox.md)** | Built-in presets, custom regex/prefix/glob/MCP `args_regex` rules, `locked: true` team policies, Secret DLP, `PostToolUse` Output Scanner, Workspace Jail, and `Rule Sandbox` + `History Replay Diff` |
 | **[Budgets, Loops & `/compact` Advisor](./docs/budgets-loops-and-context.md)** | Session/daily/project USD caps, exact JSONL token ingestion, loop & zero-progress token-misuse detection, and smart non-blocking `/compact` advisories with auto-reset |
 | **[CLI & Architecture Reference](./docs/cli-reference.md)** | Complete reference for all commands, flags, environment variables, and Mermaid system architecture diagram |
+| **[Roadmap & Backlog](./ROADMAP.md)** | Living checklist of completed releases, community feedback, dogfooding fixes, and upcoming milestones (with rationale) |
 
 ---
 

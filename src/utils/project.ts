@@ -1,8 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+function normalizeDriveLetter(p: string): string {
+  return /^[a-z]:\//.test(p) ? `${p[0].toUpperCase()}${p.slice(1)}` : p;
+}
+
 function normalizePath(p: string): string {
-  return path.resolve(p).replace(/\\/g, '/');
+  return normalizeDriveLetter(path.resolve(p).replace(/\\/g, '/'));
 }
 
 /**
@@ -19,7 +23,7 @@ export function resolveProjectId(cwd: string): string {
   // On POSIX (Linux/macOS/WSL), Windows drive-letter or UNC paths are not treated
   // as absolute by path.resolve() and would otherwise resolve inside process.cwd().
   if (process.platform !== 'win32' && (/^[a-zA-Z]:[\\/]/.test(cwd) || cwd.startsWith('\\\\'))) {
-    return cwd.replace(/\\/g, '/').replace(/(?<!:)\/+$/, '');
+    return normalizeDriveLetter(cwd.replace(/\\/g, '/').replace(/(?<!:)\/+$/, ''));
   }
 
   let current: string;

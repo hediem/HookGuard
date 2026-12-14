@@ -151,22 +151,23 @@ export function evaluateHookEvent(
     );
   }
 
-  // 5. Session cost budget check
-  const budgetResult = evaluateBudget(
-    context.sessionSpentUsd,
-    estimate.costUsd,
-    config.budget,
-    context.sessionAlreadyWarned,
-  );
-  if (budgetResult.alert) {
-    alerts.push(budgetResult.alert);
-  }
-  if (budgetResult.decision && budgetResult.reason) {
-    applyCandidate(budgetResult.decision, budgetResult.reason, budgetResult.alert?.ruleId);
-  }
-
-  // 6. Session turn/call count budget check (exclude UI/meta/bookkeeping tools)
+  // 5-7. Cost & turn budgets (exclude UI/meta/bookkeeping tools so Safe Pause / status updates stay unblocked)
   if (!isBookkeepingOrMetaTool(event.toolName, event.actionType, event.target)) {
+    // 5. Session cost budget check
+    const budgetResult = evaluateBudget(
+      context.sessionSpentUsd,
+      estimate.costUsd,
+      config.budget,
+      context.sessionAlreadyWarned,
+    );
+    if (budgetResult.alert) {
+      alerts.push(budgetResult.alert);
+    }
+    if (budgetResult.decision && budgetResult.reason) {
+      applyCandidate(budgetResult.decision, budgetResult.reason, budgetResult.alert?.ruleId);
+    }
+
+    // 6. Session turn/call count budget check
     const turnCallCount = context.sessionOperationalCallCount ?? sessionCallCount;
     const turnResult = evaluateTurnBudget(
       turnCallCount,
@@ -179,36 +180,36 @@ export function evaluateHookEvent(
     if (turnResult.decision && turnResult.reason) {
       applyCandidate(turnResult.decision, turnResult.reason, turnResult.alert?.ruleId);
     }
-  }
 
-  // 7. Daily & Project aggregate budget caps
-  if (config.budget.daily_limit_usd) {
-    const dailyResult = evaluateScopedBudget({
-      scope: 'daily',
-      currentSpentUsd: context.dailySpentUsd ?? 0,
-      projectedStepCostUsd: estimate.costUsd,
-      limitUsd: config.budget.daily_limit_usd,
-      config: config.budget,
-      alreadyWarned: context.dailyAlreadyWarned ?? false,
-    });
-    if (dailyResult.alert) alerts.push(dailyResult.alert);
-    if (dailyResult.decision && dailyResult.reason) {
-      applyCandidate(dailyResult.decision, dailyResult.reason, dailyResult.alert?.ruleId);
+    // 7. Daily & Project aggregate budget caps
+    if (config.budget.daily_limit_usd) {
+      const dailyResult = evaluateScopedBudget({
+        scope: 'daily',
+        currentSpentUsd: context.dailySpentUsd ?? 0,
+        projectedStepCostUsd: estimate.costUsd,
+        limitUsd: config.budget.daily_limit_usd,
+        config: config.budget,
+        alreadyWarned: context.dailyAlreadyWarned ?? false,
+      });
+      if (dailyResult.alert) alerts.push(dailyResult.alert);
+      if (dailyResult.decision && dailyResult.reason) {
+        applyCandidate(dailyResult.decision, dailyResult.reason, dailyResult.alert?.ruleId);
+      }
     }
-  }
 
-  if (config.budget.project_limit_usd) {
-    const projResult = evaluateScopedBudget({
-      scope: 'project',
-      currentSpentUsd: context.projectSpentUsd ?? 0,
-      projectedStepCostUsd: estimate.costUsd,
-      limitUsd: config.budget.project_limit_usd,
-      config: config.budget,
-      alreadyWarned: context.projectAlreadyWarned ?? false,
-    });
-    if (projResult.alert) alerts.push(projResult.alert);
-    if (projResult.decision && projResult.reason) {
-      applyCandidate(projResult.decision, projResult.reason, projResult.alert?.ruleId);
+    if (config.budget.project_limit_usd) {
+      const projResult = evaluateScopedBudget({
+        scope: 'project',
+        currentSpentUsd: context.projectSpentUsd ?? 0,
+        projectedStepCostUsd: estimate.costUsd,
+        limitUsd: config.budget.project_limit_usd,
+        config: config.budget,
+        alreadyWarned: context.projectAlreadyWarned ?? false,
+      });
+      if (projResult.alert) alerts.push(projResult.alert);
+      if (projResult.decision && projResult.reason) {
+        applyCandidate(projResult.decision, projResult.reason, projResult.alert?.ruleId);
+      }
     }
   }
 

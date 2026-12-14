@@ -166,7 +166,9 @@ output_scanner:
   enabled: true
   scan_secrets: true
   scan_prompt_injection: true
+  inject_warning: true
   severity: warn
+  ignore_paths: []
 
 # Non-blocking /compact Context Advisor (detects heavy active context windows and auto-resets after /compact)
 context_advisor:

@@ -192,7 +192,9 @@ export const OutputScannerSchema = z.object({
   enabled: z.boolean().default(true),
   scan_secrets: z.boolean().default(true),
   scan_prompt_injection: z.boolean().default(true),
+  inject_warning: z.boolean().default(true),
   severity: z.enum(['warn', 'critical']).default('warn'),
+  ignore_paths: z.array(z.string().min(1)).default([]),
 });
 
 export const ContextAdvisorSchema = z.object({

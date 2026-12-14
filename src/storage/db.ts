@@ -28,6 +28,8 @@ function execWithRetry(db: DatabaseSync, sql: string, retries = 8): void {
   }
 }
 
+const CURRENT_SCHEMA_VERSION = 5;
+
 export function openDatabase(explicitPath?: string): DatabaseSync {
   const dbPath = resolveDatabasePath(explicitPath);
 
@@ -38,17 +40,23 @@ export function openDatabase(explicitPath?: string): DatabaseSync {
   const db = new DatabaseSync(dbPath);
   // Set busy_timeout FIRST so WAL mode switch & DDL wait instead of failing immediately
   db.exec('PRAGMA busy_timeout = 5000;');
-  execWithRetry(db, 'PRAGMA journal_mode = WAL;');
   db.exec('PRAGMA synchronous = NORMAL;');
   db.exec('PRAGMA foreign_keys = ON;');
 
-  const hasSessions = db
-    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions'")
-    .get();
-  if (!hasSessions) {
-    execWithRetry(db, SCHEMA_SQL);
-  } else {
-    ensureMigrations(db);
+  const versionRow = db.prepare('PRAGMA user_version;').get() as { user_version?: number } | undefined;
+  const schemaVersion = versionRow?.user_version ?? 0;
+
+  if (schemaVersion < CURRENT_SCHEMA_VERSION) {
+    execWithRetry(db, 'PRAGMA journal_mode = WAL;');
+    const hasSessions = db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions'")
+      .get();
+    if (!hasSessions) {
+      execWithRetry(db, SCHEMA_SQL);
+    } else {
+      ensureMigrations(db);
+    }
+    execWithRetry(db, `PRAGMA user_version = ${CURRENT_SCHEMA_VERSION};`);
   }
 
   return db;

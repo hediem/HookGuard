@@ -60,7 +60,7 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
   try {
     const repo = new HookGuardRepository(db);
     const session = repo.getSession(event.sessionId);
-    if (event.agent === 'antigravity') {
+    if (event.agent === 'antigravity' && (!session || !session.title || session.total_calls <= 3)) {
       const agInfo = lookupAntigravitySessionInfo(event.sessionId);
       if (agInfo?.title) {
         event.sessionTitle = agInfo.title;
@@ -142,14 +142,20 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
           }
         : config;
 
-    const sessionTurnAlreadyWarned =
-      effectiveConfig.budget.max_calls_per_session && session
-        ? repo.hasTurnWarnForLimit(event.sessionId, effectiveConfig.budget.max_calls_per_session)
-        : false;
-    const sessionOperationalCallCount =
-      effectiveConfig.budget.max_calls_per_session && session
-        ? repo.getOperationalCallCount(event.sessionId)
-        : (session?.total_calls ?? 0);
+    const effectiveTurnLimit = effectiveConfig.budget.max_calls_per_session;
+    const warnTurnThreshold = effectiveTurnLimit
+      ? Math.floor((effectiveTurnLimit * effectiveConfig.budget.warn_calls_at_percent) / 100)
+      : 0;
+    const nearTurnThreshold = Boolean(
+      effectiveTurnLimit && session && session.total_calls + 1 >= warnTurnThreshold,
+    );
+    const sessionTurnAlreadyWarned = nearTurnThreshold
+      ? repo.hasTurnWarnForLimit(event.sessionId, effectiveTurnLimit!)
+      : false;
+    // Since operational calls <= total_calls always, only scan tool_events once total_calls nears the warn threshold
+    const sessionOperationalCallCount = nearTurnThreshold
+      ? repo.getOperationalCallCount(event.sessionId)
+      : (session?.total_calls ?? 0);
 
     const sessionTotalTokens = session
       ? session.estimated_input_tokens +
@@ -189,24 +195,30 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
     }
 
     const normalizedHash = computeTargetHash(event.actionType, event.target);
-    const contextSnapshot = event.transcriptPath
-      ? parseActiveContextFromJsonl(event.transcriptPath)
+    // Antigravity delivers /compact advisories via PreInvocation (hookguard advise) and tracks
+    // active context in PostToolUse (hookguard log), so skip redundant tail reads on PreToolUse.
+    const shouldEvalContextInPre =
+      effectiveConfig.context_advisor.enabled && event.agent !== 'antigravity';
+    const contextSnapshot =
+      shouldEvalContextInPre && event.transcriptPath
+        ? parseActiveContextFromJsonl(event.transcriptPath)
+        : undefined;
+    const ctxEval = shouldEvalContextInPre
+      ? evaluateContextAdvisor({
+          config: effectiveConfig.context_advisor,
+          snapshot: contextSnapshot,
+          previousActiveTokens: session?.active_context_tokens ?? 0,
+          previousCompactCount: session?.compact_count ?? 0,
+          previousLastWarnTokens: session?.last_compact_warn_tokens ?? 0,
+          previousCompactMarker: session?.last_compact_marker ?? null,
+          fallbackStepTokens: result.estimatedInputTokens + result.estimatedOutputTokens,
+          projectedCallCount: (session?.total_calls ?? 0) + 1,
+          canEmitAdvisory: result.decision === 'allow',
+          isSubagent,
+        })
       : undefined;
-    const ctxEval = evaluateContextAdvisor({
-      config: effectiveConfig.context_advisor,
-      snapshot: contextSnapshot,
-      previousActiveTokens: session?.active_context_tokens ?? 0,
-      previousCompactCount: session?.compact_count ?? 0,
-      previousLastWarnTokens: session?.last_compact_warn_tokens ?? 0,
-      previousCompactMarker: session?.last_compact_marker ?? null,
-      fallbackStepTokens: result.estimatedInputTokens + result.estimatedOutputTokens,
-      projectedCallCount: (session?.total_calls ?? 0) + 1,
-      // Antigravity delivers non-blocking chat advisories via PreInvocation (hookguard advise)
-      canEmitAdvisory: event.agent !== 'antigravity' && result.decision === 'allow',
-      isSubagent,
-    });
 
-    if (ctxEval.shouldAdvise && ctxEval.alert) {
+    if (ctxEval?.shouldAdvise && ctxEval.alert) {
       result = {
         ...result,
         alerts: [...result.alerts, ctxEval.alert],
@@ -221,15 +233,17 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
       normalizedHash,
       effectiveConfig.budget.session_limit_usd,
       latencyMs,
-      {
-        activeContextTokens: ctxEval.activeContextTokens,
-        compactCount: ctxEval.compactCount,
-        lastCompactWarnTokens: ctxEval.lastCompactWarnTokens,
-        lastCompactMarker: ctxEval.lastCompactMarker,
-      },
+      ctxEval
+        ? {
+            activeContextTokens: ctxEval.activeContextTokens,
+            compactCount: ctxEval.compactCount,
+            lastCompactWarnTokens: ctxEval.lastCompactWarnTokens,
+            lastCompactMarker: ctxEval.lastCompactMarker,
+          }
+        : undefined,
     );
 
-    const response = adapter.formatPreToolResponse(result, ctxEval.advisoryMessage);
+    const response = adapter.formatPreToolResponse(result, ctxEval?.advisoryMessage);
     process.stdout.write(`${JSON.stringify(response)}\n`);
   } finally {
     db.close();

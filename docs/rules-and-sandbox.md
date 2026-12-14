@@ -112,7 +112,8 @@ Scans `file_write` payloads, `shell` arguments, and `mcp` arguments in `<5ms` be
 ### PostToolUse Output Scanner (`output_scanner`)
 Runs during `hookguard log` (`PostToolUse`) in `<2ms` to inspect tool `stdout` / responses for:
 1. **Accidental Secret Leaks (`output_secret_leak`):** Redacts the secret preview and logs an alert if a command or MCP response printed live credentials.
-2. **Indirect Prompt Injection (`prompt_injection`):** Detects hidden HTML/Markdown instruction comments (`<!-- SYSTEM: ignore previous instructions ... -->`) and invisible Unicode Tag block steganography (`U+E0000..U+E007F`) without false-positiving on legitimate Persian/Arabic `ZWNJ` (`U+200C`).
+2. **Indirect Prompt Injection (`prompt_injection`):** Detects hidden HTML/Markdown instruction comments (outside inline/fenced code examples) and invisible Unicode Tag block steganography (`U+E0000..U+E007F`) without false-positiving on legitimate Persian/Arabic `ZWNJ` (`U+200C`).
+3. **In-Band Model Warning (`inject_warning: true`):** Automatically returns a non-blocking `PostToolUse` `additionalContext` (Claude Code, Codex CLI, Gemini CLI) / `contextModification` (Cline) warning reminding the agent to treat tainted tool output strictly as untrusted data before its next turn. Use `output_scanner.ignore_paths` to exclude specific doc or fixture globs.
 
 ### Workspace Jail (`workspace_jail`)
 Confines `file_read` and `file_write` operations strictly inside the active repository (and git worktree roots), resolving canonical `realpath` symlinks while optionally permitting standard agent skill/scratch directories (`allow_agent_dirs: true`).
