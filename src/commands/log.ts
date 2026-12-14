@@ -2,6 +2,7 @@ import { detectAdapter } from '../adapters/detect.js';
 import type { AgentType } from '../adapters/types.js';
 import { getDefaultConfig } from '../config/defaults.js';
 import { loadConfig } from '../config/loader.js';
+import type { HookGuardConfig } from '../config/schema.js';
 import { estimateEventCost } from '../engine/budget.js';
 import { evaluateContextAdvisor } from '../engine/context-advisor.js';
 import { computeTargetHash } from '../engine/loop-detector.js';
@@ -39,12 +40,13 @@ export async function runLogCommand(options: LogCommandOptions = {}): Promise<vo
   const adapter = detectAdapter(payload, options.adapter);
   const event = adapter.parse(payload, 'post');
 
-  let config = getDefaultConfig();
+  let config: HookGuardConfig;
   try {
     config = loadConfig(event.cwd, options.configPath).config;
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Invalid config';
     process.stderr.write(`[HookGuard] Config error, falling back to defaults: ${message}\n`);
+    config = getDefaultConfig();
   }
 
   const db = openDatabase();

@@ -3,6 +3,7 @@ import { detectAdapter } from '../adapters/detect.js';
 import type { AgentType } from '../adapters/types.js';
 import { getDefaultConfig } from '../config/defaults.js';
 import { loadConfig } from '../config/loader.js';
+import type { HookGuardConfig } from '../config/schema.js';
 import { evaluateContextAdvisor } from '../engine/context-advisor.js';
 import { evaluateHookEvent } from '../engine/evaluator.js';
 import { computeTargetHash } from '../engine/loop-detector.js';
@@ -46,7 +47,7 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
   const adapter = detectAdapter(payload, options.adapter);
   const event = adapter.parse(payload, 'pre');
 
-  let config = getDefaultConfig();
+  let config: HookGuardConfig;
   try {
     config = loadConfig(event.cwd, options.configPath, {
       preserveLockedOnConflict: true,
@@ -54,6 +55,7 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Invalid config';
     process.stderr.write(`[HookGuard] Config error, falling back to defaults: ${message}\n`);
+    config = getDefaultConfig();
   }
 
   const db = openDatabase();

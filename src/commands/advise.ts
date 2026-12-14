@@ -2,6 +2,7 @@ import { detectAdapter } from '../adapters/detect.js';
 import type { AgentType } from '../adapters/types.js';
 import { getDefaultConfig } from '../config/defaults.js';
 import { loadConfig } from '../config/loader.js';
+import type { HookGuardConfig } from '../config/schema.js';
 import {
   buildAntigravityPreInvocationResponse,
   buildAntigravitySubagentWrapUpResponse,
@@ -42,12 +43,13 @@ export function processAdvisePayload(
   const adapter = detectAdapter(payload, options.adapter);
   const event = adapter.parse(payload, 'pre');
 
-  let config = getDefaultConfig();
+  let config: HookGuardConfig;
   try {
     config = loadConfig(event.cwd, options.configPath).config;
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Invalid config';
     process.stderr.write(`[HookGuard] Config error, falling back to defaults: ${message}\n`);
+    config = getDefaultConfig();
   }
 
   const snapshot = event.transcriptPath

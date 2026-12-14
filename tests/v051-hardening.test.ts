@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { NormalizedHookEvent } from '../src/adapters/types.js';
-import { parseConfigYaml } from '../src/config/loader.js';
+import { loadConfig, parseConfigYaml } from '../src/config/loader.js';
 import {
   ContextAdvisorSchema,
   OutputScannerSchema,
@@ -294,5 +294,88 @@ describe('HookGuard v0.5.1 Hardening, PostToolUse Warnings & Telemetry Fixes', (
     const repo2 = new HookGuardRepository(db2);
     expect(repo2.getSession('fast-open-sess')?.total_calls).toBe(1);
     db2.close();
+  });
+
+  it('7. caches parsed YAML config to JSON and auto-invalidates on primary or extended file changes or corruption', () => {
+    const dir = makeTempDir();
+    const homeDir = path.join(dir, 'home');
+    fs.mkdirSync(homeDir, { recursive: true });
+
+    const baseFile = path.join(dir, 'base.yaml');
+    const childFile = path.join(dir, 'hookguard.yaml');
+    fs.writeFileSync(
+      baseFile,
+      [
+        'version: 1',
+        'budget:',
+        '  session_limit_usd: 25',
+      ].join('\n'),
+      'utf8',
+    );
+    fs.writeFileSync(
+      childFile,
+      [
+        'version: 1',
+        'extends: ./base.yaml',
+        'mode: enforce',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const prevHome = process.env.HOOKGUARD_HOME;
+    process.env.HOOKGUARD_HOME = homeDir;
+    try {
+      const cachePath = path.join(homeDir, '.config-cache.json');
+      expect(fs.existsSync(cachePath)).toBe(false);
+
+      // 1. Cold load populates cache
+      const first = loadConfig(dir, childFile);
+      expect(first.config.mode).toBe('enforce');
+      expect(first.config.budget.session_limit_usd).toBe(25);
+      expect(fs.existsSync(cachePath)).toBe(true);
+
+      // 2. Warm load hits cache (even if we verify exact parsed output)
+      const second = loadConfig(dir, childFile);
+      expect(second.config).toEqual(first.config);
+
+      // 3. Modifying primary config invalidates cache automatically
+      fs.writeFileSync(
+        childFile,
+        [
+          'version: 1',
+          'extends: ./base.yaml',
+          'mode: audit',
+        ].join('\n'),
+        'utf8',
+      );
+      const third = loadConfig(dir, childFile);
+      expect(third.config.mode).toBe('audit');
+      expect(third.config.budget.session_limit_usd).toBe(25);
+
+      // 4. Modifying extended parent config invalidates cache automatically
+      fs.writeFileSync(
+        baseFile,
+        [
+          'version: 1',
+          'budget:',
+          '  session_limit_usd: 99.5',
+        ].join('\n'),
+        'utf8',
+      );
+      const fourth = loadConfig(dir, childFile);
+      expect(fourth.config.budget.session_limit_usd).toBe(99.5);
+
+      // 5. Corrupt cache file fails open cleanly and regenerates
+      fs.writeFileSync(cachePath, '{not valid json', 'utf8');
+      const fifth = loadConfig(dir, childFile);
+      expect(fifth.config.budget.session_limit_usd).toBe(99.5);
+      expect(() => JSON.parse(fs.readFileSync(cachePath, 'utf8'))).not.toThrow();
+    } finally {
+      if (prevHome === undefined) {
+        delete process.env.HOOKGUARD_HOME;
+      } else {
+        process.env.HOOKGUARD_HOME = prevHome;
+      }
+    }
   });
 });
