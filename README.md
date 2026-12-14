@@ -29,7 +29,6 @@ https://github.com/user-attachments/assets/5a20efa4-9153-403f-a22b-6ac67465f1b8
 | **[Rules, DLP & Sandbox](./docs/rules-and-sandbox.md)** | Built-in presets, custom regex/prefix/glob/MCP `args_regex` rules, `locked: true` team policies, Secret DLP, `PostToolUse` Output Scanner, Workspace Jail, and `Rule Sandbox` + `History Replay Diff` |
 | **[Budgets, Loops & `/compact` Advisor](./docs/budgets-loops-and-context.md)** | Session/daily/project USD caps, exact JSONL token ingestion, loop & zero-progress token-misuse detection, and smart non-blocking `/compact` advisories with auto-reset |
 | **[CLI & Architecture Reference](./docs/cli-reference.md)** | Complete reference for all commands, flags, environment variables, and Mermaid system architecture diagram |
-| **[Roadmap & Backlog](./ROADMAP.md)** | Living checklist of completed releases, community feedback, dogfooding fixes, and upcoming milestones (with rationale) |
 
 ---
 

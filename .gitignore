@@ -3,6 +3,7 @@ dist/
 web/node_modules/
 web/dist/
 .hookguard/
+.local/
 *.db
 *.db-shm
 *.db-wal
