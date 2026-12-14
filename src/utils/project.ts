@@ -16,6 +16,12 @@ function normalizePath(p: string): string {
 export function resolveProjectId(cwd: string): string {
   if (!cwd) return 'unknown';
 
+  // On POSIX (Linux/macOS/WSL), Windows drive-letter or UNC paths are not treated
+  // as absolute by path.resolve() and would otherwise resolve inside process.cwd().
+  if (process.platform !== 'win32' && (/^[a-zA-Z]:[\\/]/.test(cwd) || cwd.startsWith('\\\\'))) {
+    return cwd.replace(/\\/g, '/').replace(/(?<!:)\/+$/, '');
+  }
+
   let current: string;
   try {
     current = path.resolve(cwd);
