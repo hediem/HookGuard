@@ -6,7 +6,7 @@
 [![npm downloads](https://img.shields.io/npm/dm/hookguard-cli.svg)](https://www.npmjs.com/package/hookguard-cli)
 [![License: MIT](https://img.shields.io/badge/License-MIT-indigo.svg)](./LICENSE)
 [![Node >= 22.5](https://img.shields.io/badge/Node-%3E%3D22.5-emerald.svg)](https://nodejs.org/)
-[![Tests](https://img.shields.io/badge/Tests-131%20passing-brightgreen.svg)](#development--contributing)
+[![Tests](https://img.shields.io/badge/Tests-132%20passing-brightgreen.svg)](#development--contributing)
 
 HookGuard runs locally as a synchronous lifecycle hook (**<50ms overhead**) in front of **8 AI coding agents** — **Claude Code**, **Antigravity**, **Cursor**, **OpenAI Codex CLI**, **Gemini CLI**, **OpenCode**, **Windsurf**, and **Cline / Roo Code**. It stops destructive commands, blocks secret leaks via Secret/PII DLP and canonical `realpath` symlink checks, catches unproductive retry loops before they burn your token budget, advises non-blockingly when heavy active context windows need `/compact`, and gives you a live SSE local control center over SQLite.
 
