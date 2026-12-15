@@ -345,7 +345,7 @@ describe('Dashboard v3 (Server-Side Pagination & Actionable Control Center APIs)
       // 1. Grant and revoke allow-once lease
       const grantRes = await fetch(`${base}/api/allow-once`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-HookGuard-Request': '1' },
         body: JSON.stringify({ actionType: 'shell', target: 'git push --force', ttlSeconds: 300 }),
       });
       expect(grantRes.status).toBe(200);
@@ -356,7 +356,10 @@ describe('Dashboard v3 (Server-Side Pagination & Actionable Control Center APIs)
       };
       expect(listBefore.grants).toHaveLength(1);
 
-      const revokeRes = await fetch(`${base}/api/allow-once/${grant.id}`, { method: 'DELETE' });
+      const revokeRes = await fetch(`${base}/api/allow-once/${grant.id}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json', 'X-HookGuard-Request': '1' },
+      });
       expect(revokeRes.status).toBe(200);
 
       const listAfter = (await (await fetch(`${base}/api/allow-once`)).json()) as {
@@ -367,7 +370,7 @@ describe('Dashboard v3 (Server-Side Pagination & Actionable Control Center APIs)
       // 2. Quick config patch (mode, togglePreset, features) writes to workspace hookguard.yaml
       const patchRes = await fetch(`${base}/api/config/patch`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-HookGuard-Request': '1' },
         body: JSON.stringify({
           mode: 'audit',
           togglePreset: 'database-safe',
@@ -404,7 +407,7 @@ describe('Dashboard v3 (Server-Side Pagination & Actionable Control Center APIs)
 
       const singleTestRes = await fetch(`${base}/api/rules/test`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-HookGuard-Request': '1' },
         body: JSON.stringify({
           actionType: 'shell',
           target: 'docker deploy service-1',
@@ -422,7 +425,7 @@ describe('Dashboard v3 (Server-Side Pagination & Actionable Control Center APIs)
       // 4. Paginated history replay against draftYaml (4 recorded events flip from allow -> block)
       const replayRes = await fetch(`${base}/api/rules/test`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-HookGuard-Request': '1' },
         body: JSON.stringify({
           replay: true,
           sessionId: 'replay-sess',
@@ -450,7 +453,10 @@ describe('Dashboard v3 (Server-Side Pagination & Actionable Control Center APIs)
       const getSingle = await fetch(`${base}/api/sessions/temp-delete-sess`);
       expect(getSingle.status).toBe(200);
 
-      const delRes = await fetch(`${base}/api/sessions/temp-delete-sess`, { method: 'DELETE' });
+      const delRes = await fetch(`${base}/api/sessions/temp-delete-sess`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json', 'X-HookGuard-Request': '1' },
+      });
       expect(delRes.status).toBe(200);
 
       const getAfterDel = await fetch(`${base}/api/sessions/temp-delete-sess`);
@@ -470,7 +476,7 @@ describe('Dashboard v3 (Server-Side Pagination & Actionable Control Center APIs)
       // 7. POST /api/prune removes 40-day-old replay-sess
       const pruneRes = await fetch(`${base}/api/prune`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-HookGuard-Request': '1' },
         body: JSON.stringify({ days: 30 }),
       });
       expect(pruneRes.status).toBe(200);

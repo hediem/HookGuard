@@ -7,7 +7,7 @@ export interface UiCommandOptions {
 }
 
 export async function runUiCommand(options: UiCommandOptions = {}): Promise<void> {
-  const { config, configPath } = loadConfig(process.cwd(), options.configPath);
+  const { config, configPath } = await loadConfig(process.cwd(), options.configPath);
   const port = options.port ?? config.ui.port;
   const host = options.host ?? config.ui.host;
 

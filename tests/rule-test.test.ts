@@ -24,7 +24,7 @@ afterEach(() => {
 });
 
 describe('hookguard test (--cmd, --file, --replay)', () => {
-  it('evaluates shell commands and file read/write targets with canonical realpath', () => {
+  it('evaluates shell commands and file read/write targets with canonical realpath', async () => {
     const dir = makeTempDir();
     const secretDir = path.join(dir, 'secrets');
     fs.mkdirSync(secretDir, { recursive: true });
@@ -33,15 +33,15 @@ describe('hookguard test (--cmd, --file, --replay)', () => {
     const linkDir = path.join(dir, 'alias');
     fs.symlinkSync(secretDir, linkDir, process.platform === 'win32' ? 'junction' : 'dir');
 
-    const cmdRes = testSingleTarget({ cmd: 'cat .en*', cwd: dir });
+    const cmdRes = await testSingleTarget({ cmd: 'cat .en*', cwd: dir });
     expect(cmdRes.decision).toBe('block');
     expect(cmdRes.matchedRuleId).toBe('block-obfuscated-secret-read');
 
-    const safeCmdRes = testSingleTarget({ cmd: 'pnpm test', cwd: dir });
+    const safeCmdRes = await testSingleTarget({ cmd: 'pnpm test', cwd: dir });
     expect(safeCmdRes.decision).toBe('allow');
     expect(safeCmdRes.matchedRuleId).toBeUndefined();
 
-    const fileRes = testSingleTarget({
+    const fileRes = await testSingleTarget({
       file: path.join(linkDir, '.env'),
       action: 'read',
       cwd: dir,
@@ -50,7 +50,7 @@ describe('hookguard test (--cmd, --file, --replay)', () => {
     expect(fileRes.matchedRuleId).toBe('protect-env-files');
     expect(fileRes.canonicalPath?.replace(/\\/g, '/')).toContain('/secrets/.env');
 
-    const writeConfigRes = testSingleTarget({
+    const writeConfigRes = await testSingleTarget({
       file: path.join(dir, 'hookguard.yaml'),
       action: 'write',
       cwd: dir,
@@ -59,7 +59,7 @@ describe('hookguard test (--cmd, --file, --replay)', () => {
     expect(writeConfigRes.matchedRuleId).toBe('protect-hookguard-files');
   });
 
-  it('replays recorded SQLite tool events against updated hookguard.yaml as a dry-run diff', () => {
+  it('replays recorded SQLite tool events against updated hookguard.yaml as a dry-run diff', async () => {
     const dir = makeTempDir();
     const dbPath = path.join(dir, 'data.db');
 
@@ -90,7 +90,7 @@ presets:
       'utf8',
     );
 
-    const diff = replayStoredEvents({ cwd: dir, dbPath });
+    const diff = await replayStoredEvents({ cwd: dir, dbPath });
     expect(diff.totalReplayed).toBe(1);
     expect(diff.changedCount).toBe(1);
     expect(diff.newlyBlocked).toBe(1);

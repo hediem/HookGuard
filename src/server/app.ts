@@ -11,7 +11,6 @@ import { DEFAULT_CONFIG_YAML, getDefaultConfig } from '../config/defaults.js';
 import {
   findConfigFile,
   loadConfig,
-  parseConfigYaml,
   resolveWritableConfigPath,
 } from '../config/loader.js';
 import {
@@ -19,6 +18,7 @@ import {
   type HookGuardConfig,
   type RuleConfig,
 } from '../config/schema.js';
+import { parseConfigYaml } from '../config/yaml-parser.js';
 import { evaluateContextAdvisor } from '../engine/context-advisor.js';
 import { evaluateHookEvent } from '../engine/evaluator.js';
 import { getCandidateFilePaths, resolveCanonicalPath } from '../engine/rules.js';
@@ -94,12 +94,123 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
   const payload = JSON.stringify(body);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
     'Cache-Control': 'no-store',
   });
   res.end(payload);
+}
+
+function parseHostHeader(rawHost: string): { hostname: string; port: number | null } | null {
+  const trimmed = rawHost.trim().toLowerCase();
+  if (!trimmed) return null;
+
+  if (trimmed.startsWith('[')) {
+    const closeIdx = trimmed.indexOf(']');
+    if (closeIdx === -1) return null;
+    const ipv6Host = trimmed.slice(0, closeIdx + 1);
+    const rest = trimmed.slice(closeIdx + 1);
+    if (!rest) return { hostname: ipv6Host, port: null };
+    if (!rest.startsWith(':')) return null;
+    const portStr = rest.slice(1);
+    if (!/^\d{1,5}$/.test(portStr)) return null;
+    const port = Number(portStr);
+    if (port < 1 || port > 65535) return null;
+    return { hostname: ipv6Host, port };
+  }
+
+  const parts = trimmed.split(':');
+  if (parts.length > 2) return null;
+  const hostname = parts[0];
+  if (!hostname || /[/?#@\s\\]/.test(hostname)) return null;
+  if (parts.length === 1) return { hostname, port: null };
+  const portStr = parts[1];
+  if (!/^\d{1,5}$/.test(portStr)) return null;
+  const port = Number(portStr);
+  if (port < 1 || port > 65535) return null;
+  return { hostname, port };
+}
+
+function buildAllowedHosts(configuredHost: string): Set<string> {
+  const set = new Set<string>(['127.0.0.1', 'localhost', '[::1]', '::1']);
+  const norm = configuredHost.trim().toLowerCase();
+  if (norm && norm !== '0.0.0.0' && norm !== '::') {
+    set.add(norm);
+    if (norm.startsWith('[') && norm.endsWith(']')) {
+      set.add(norm.slice(1, -1));
+    } else if (norm.includes(':')) {
+      set.add(`[${norm}]`);
+    }
+  }
+  return set;
+}
+
+function validateApiRequestSecurity(
+  req: http.IncomingMessage,
+  options: DashboardServerOptions,
+  activePort: number,
+): string | null {
+  const allowedHosts = buildAllowedHosts(options.host);
+
+  // 1. Host header validation (DNS-rebinding protection)
+  const rawHost = typeof req.headers.host === 'string' ? req.headers.host : '';
+  const parsedHost = parseHostHeader(rawHost);
+  if (!parsedHost || !allowedHosts.has(parsedHost.hostname)) {
+    return 'Forbidden: invalid Host header.';
+  }
+  if (parsedHost.port !== null && activePort > 0 && parsedHost.port !== activePort) {
+    return 'Forbidden: Host header port mismatch.';
+  }
+
+  // 2. Origin header validation (cross-origin browser rejection)
+  if (req.headers.origin !== undefined) {
+    const rawOrigin = Array.isArray(req.headers.origin)
+      ? req.headers.origin[0] ?? ''
+      : req.headers.origin;
+    const trimmedOrigin = rawOrigin.trim();
+    if (!trimmedOrigin || trimmedOrigin.toLowerCase() === 'null') {
+      return 'Forbidden: untrusted Origin header.';
+    }
+    let originUrl: URL;
+    try {
+      originUrl = new URL(trimmedOrigin);
+    } catch {
+      return 'Forbidden: malformed Origin header.';
+    }
+    if (originUrl.protocol !== 'http:') {
+      return 'Forbidden: Origin protocol must be http.';
+    }
+    if (!allowedHosts.has(originUrl.hostname.toLowerCase())) {
+      return 'Forbidden: foreign Origin rejected.';
+    }
+    const originPort = originUrl.port ? Number(originUrl.port) : 80;
+    if (activePort > 0 && originPort !== activePort) {
+      return 'Forbidden: Origin port mismatch.';
+    }
+  }
+
+  // 3. Mutating endpoint CSRF & Content-Type protection
+  const method = (req.method ?? 'GET').toUpperCase();
+  if (method === 'POST' || method === 'PUT' || method === 'DELETE') {
+    const hgHeader = req.headers['x-hookguard-request'];
+    const hgVal = Array.isArray(hgHeader) ? hgHeader[0] : hgHeader;
+    if (String(hgVal ?? '').trim() !== '1') {
+      return 'Forbidden: missing required X-HookGuard-Request header.';
+    }
+
+    const contentType = String(req.headers['content-type'] ?? '').trim();
+    const contentLength = Number(req.headers['content-length'] ?? '0');
+    const hasBody =
+      method === 'POST' ||
+      method === 'PUT' ||
+      contentLength > 0 ||
+      Boolean(req.headers['transfer-encoding']) ||
+      contentType.length > 0;
+
+    if (hasBody && !/^application\/json\b/i.test(contentType)) {
+      return 'Forbidden: mutating requests require Content-Type: application/json.';
+    }
+  }
+
+  return null;
 }
 
 function enrichAlertsWithAntigravityTitles(alerts: EnrichedAlertRecord[]): EnrichedAlertRecord[] {
@@ -302,12 +413,12 @@ function getLocalStartOfDayMs(): number {
   return d.getTime();
 }
 
-function loadConfigSafe(cwd: string, explicitPath?: string) {
+async function loadConfigSafe(cwd: string, explicitPath?: string) {
   const activePath = explicitPath ? path.resolve(explicitPath) : findConfigFile(cwd);
   const resolvedPath = activePath && fs.existsSync(activePath) ? activePath : null;
   const mtimeMs = getFileMtimeMs(resolvedPath);
   try {
-    const { config, configPath } = loadConfig(cwd, explicitPath);
+    const { config, configPath } = await loadConfig(cwd, explicitPath);
     return { config, configPath, mtimeMs: getFileMtimeMs(configPath), parseError: undefined };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Invalid YAML configuration';
@@ -454,16 +565,27 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
     }
   };
 
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     try {
-      const url = new URL(req.url ?? '/', `http://${options.host}:${options.port}`);
+      const url = new URL(req.url ?? '/', 'http://localhost');
       const pathname = url.pathname;
+
+      const addr = server.address();
+      const boundPort =
+        typeof addr === 'object' && addr !== null && typeof addr.port === 'number' ? addr.port : 0;
+      const activePort = boundPort || req.socket.localPort || options.port;
+
+      if (pathname.startsWith('/api/')) {
+        const securityError = validateApiRequestSecurity(req, options, activePort);
+        if (securityError) {
+          sendJson(res, 403, { error: securityError });
+          return;
+        }
+      }
 
       if (req.method === 'OPTIONS') {
         res.writeHead(204, {
-          'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type',
+          'Cache-Control': 'no-store',
         });
         res.end();
         return;
@@ -474,7 +596,6 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
           'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-cache, no-transform',
           Connection: 'keep-alive',
-          'Access-Control-Allow-Origin': '*',
         });
 
         const resolvedDbPath = resolveDatabasePath(options.dbPath);
@@ -500,11 +621,11 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
 
         let revision = 0;
 
-        const buildSnapshot = () => {
+        const buildSnapshot = async () => {
           const streamDb = openDatabase(options.dbPath);
           try {
             const streamRepo = new HookGuardRepository(streamDb);
-            const { config, configPath, mtimeMs: configMtimeMs } = loadConfigSafe(
+            const { config, configPath, mtimeMs: configMtimeMs } = await loadConfigSafe(
               options.cwd,
               options.configPath,
             );
@@ -584,7 +705,7 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
         let nextLeaseExpiryMs = 0;
 
         try {
-          const initial = buildSnapshot();
+          const initial = await buildSnapshot();
           lastDiskFingerprint = computeDiskFingerprint();
           lastSignature = initial.signature;
           nextLeaseExpiryMs = initial.nextLeaseExpiryMs;
@@ -593,7 +714,7 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
           res.write(`event: error\ndata: ${JSON.stringify({ error: 'Failed to load snapshot' })}\n\n`);
         }
 
-        const pollTimer = setInterval(() => {
+        const pollTimer = setInterval(async () => {
           if (res.writableEnded) return;
           try {
             const currentFingerprint = computeDiskFingerprint();
@@ -603,9 +724,9 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
               return;
             }
             lastDiskFingerprint = currentFingerprint;
-            const next = buildSnapshot();
+            const next = await buildSnapshot();
             nextLeaseExpiryMs = next.nextLeaseExpiryMs;
-            if (next.signature !== lastSignature) {
+            if (next.signature !== lastSignature && !res.writableEnded) {
               lastSignature = next.signature;
               res.write(`event: update\ndata: ${JSON.stringify(next.payload)}\n\n`);
             }
@@ -634,7 +755,7 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
           const repo = new HookGuardRepository(db);
 
           if (pathname === '/api/overview' && req.method === 'GET') {
-            const { config, configPath, mtimeMs: configMtimeMs } = loadConfigSafe(
+            const { config, configPath, mtimeMs: configMtimeMs } = await loadConfigSafe(
               options.cwd,
               options.configPath,
             );
@@ -675,7 +796,7 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
               matchingSessionIds,
             });
             if (offset === 0 && page.sessions.length > 0) {
-              const { config } = loadConfigSafe(options.cwd, options.configPath);
+              const { config } = await loadConfigSafe(options.cwd, options.configPath);
               syncSessionsContextFromTranscripts(repo, page.sessions, config, !search && !project && !agent && !status);
             }
             sendJson(res, 200, {
@@ -724,7 +845,7 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
               sendJson(res, 404, { error: `Session "${sessionId}" not found.` });
               return;
             }
-            const { config } = loadConfigSafe(options.cwd, options.configPath);
+            const { config } = await loadConfigSafe(options.cwd, options.configPath);
             syncSessionsContextFromTranscripts(repo, [rawSession], config, false);
             const session = enrichSessionsWithAntigravityTitles([rawSession])[0];
             const events = repo.listToolEvents({ sessionId, limit: 500 });
@@ -741,7 +862,6 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
               res.writeHead(200, {
                 'Content-Type': 'application/json; charset=utf-8',
                 'Content-Disposition': `attachment; filename="hookguard-session-${safeFilename}.json"`,
-                'Access-Control-Allow-Origin': '*',
                 'Cache-Control': 'no-store',
               });
               res.end(payload);
@@ -752,7 +872,6 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
             res.writeHead(200, {
               'Content-Type': 'text/markdown; charset=utf-8',
               'Content-Disposition': `attachment; filename="hookguard-session-${safeFilename}.md"`,
-              'Access-Control-Allow-Origin': '*',
               'Cache-Control': 'no-store',
             });
             res.end(md);
@@ -767,7 +886,7 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
               sendJson(res, 404, { error: `Session "${sessionId}" not found.` });
               return;
             }
-            const { config } = loadConfigSafe(options.cwd, options.configPath);
+            const { config } = await loadConfigSafe(options.cwd, options.configPath);
             syncSessionsContextFromTranscripts(repo, [rawSession], config, false);
             const session = enrichSessionsWithAntigravityTitles([rawSession])[0];
             sendJson(res, 200, { session });
@@ -891,7 +1010,7 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
                 );
                 configLabel = '(editor draft)';
               } else {
-                const loaded = loadConfig(options.cwd, options.configPath);
+                const loaded = await loadConfig(options.cwd, options.configPath);
                 activeConfig = loaded.config;
                 configLabel = loaded.configPath ? displayPath(loaded.configPath) : null;
               }
@@ -1102,7 +1221,7 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
           }
 
           if (pathname === '/api/config' && req.method === 'GET') {
-            const { config, configPath, mtimeMs, parseError } = loadConfigSafe(
+            const { config, configPath, mtimeMs, parseError } = await loadConfigSafe(
               options.cwd,
               options.configPath,
             );
@@ -1155,7 +1274,7 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
           if (pathname === '/api/config/patch' && req.method === 'POST') {
             const body = await readJsonBody(req);
             const targetPath = resolveWritableConfigPath(options.cwd, options.configPath);
-            const { config: currentConfig, configPath: activeConfigPath } = loadConfigSafe(
+            const { config: currentConfig, configPath: activeConfigPath } = await loadConfigSafe(
               options.cwd,
               options.configPath,
             );
@@ -1250,7 +1369,7 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
           }
 
           if (pathname === '/api/doctor' && req.method === 'GET') {
-            const report = runDoctorDiagnostics({
+            const report = await runDoctorDiagnostics({
               cwd: options.cwd,
               configPath: options.configPath,
               dbPath: options.dbPath,
@@ -1320,6 +1439,8 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
       sendJson(res, 500, { error: message });
     }
   });
+
+  return server;
 }
 
 export async function startDashboardServer(options: DashboardServerOptions): Promise<http.Server> {

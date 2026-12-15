@@ -23,7 +23,7 @@ function formatAge(timestampMs: number): string {
 
 export async function runStatusCommand(options: StatusCommandOptions = {}): Promise<void> {
   const limit = options.limit ?? 10;
-  const { config, configPath } = loadConfig(process.cwd(), options.configPath);
+  const { config, configPath } = await loadConfig(process.cwd(), options.configPath);
   const dbPath = resolveDatabasePath();
   const db = openDatabase();
 

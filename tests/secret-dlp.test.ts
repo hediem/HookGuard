@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { NormalizedHookEvent } from '../src/adapters/types.js';
-import { parseConfigYaml } from '../src/config/loader.js';
+import { parseConfigYaml } from '../src/config/yaml-parser.js';
 import { SecretDlpSchema } from '../src/config/schema.js';
 import { evaluateSecretDlp, scanTextForSecrets } from '../src/engine/secret-dlp.js';
 

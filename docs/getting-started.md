@@ -1,8 +1,8 @@
 # Getting Started with HookGuard
 
-HookGuard is a lightweight (**<50ms** typical latency), zero-native-dependency local guardrail, loop detector, token budget controller, and `/compact` context advisor for **8 AI coding agents**.
+HookGuard is a vendor-neutral cross-agent flight recorder, loop breaker, accidental-footgun guardrail, FinOps circuit breaker, and `/compact` context advisor across AI coding agents.
 
-It runs synchronously as a lifecycle hook over `stdin`/`stdout` JSON and persists telemetry locally in `~/.hookguard/data.db` using Node's built-in `node:sqlite` in WAL mode.
+It runs synchronously as a user-space lifecycle hook over `stdin`/`stdout` JSON (complementing your agent's OS sandbox) and persists telemetry locally in `~/.hookguard/data.db` using Node's built-in `node:sqlite` in WAL mode.
 
 ---
 
@@ -10,17 +10,15 @@ It runs synchronously as a lifecycle hook over `stdin`/`stdout` JSON and persist
 
 - **Node.js `>= 22.5.0`** (provides native `node:sqlite` — no `node-gyp` or C++ compiler toolchain needed)
 
-### Global Install via npm (Recommended)
+### Global Install via npm (Required for `PATH`)
+
+Agent lifecycle hooks invoke `hookguard` directly from your `PATH`, so always install globally before running `hookguard init`:
 
 ```bash
 npm install -g hookguard-cli
 hookguard --version
-```
-
-### Zero-Install One-Shot Setup
-
-```bash
-npx hookguard-cli init --global
+hookguard init
+hookguard doctor
 ```
 
 ### Install as an Agent Skill or Claude Code Plugin
@@ -63,16 +61,23 @@ flowchart TD
 
 ---
 
-## 3. Setting Up All 8 Supported Agents
+## 3. Supported Agents (Tier 1 & Tier 2)
 
-Run `hookguard init --global` (to auto-configure installed agents machine-wide) or target any agent explicitly with `--agent <name>`:
+Running `hookguard init` (or `hookguard init --global`) automatically detects installed agents from your workspace or user home directory so clean repositories are never cluttered with unused agent config folders. You can also wire any agent explicitly with `hookguard init --agent <name>`.
+
+### Tier 1 — First-Class & Deeply Verified
 
 | Agent | CLI Target (`--agent`) | Workspace Hook File | Global Hook File | Lifecycle Events Wired |
 | :--- | :--- | :--- | :--- | :--- |
 | **Claude Code** | `claude-code` | `.claude/settings.json` | `~/.claude/settings.json` | `PreToolUse`, `PostToolUse` |
 | **Antigravity** | `antigravity` | `.agents/hooks.json` | `~/.gemini/config/hooks.json` | `PreInvocation`, `PreToolUse`, `PostToolUse` |
-| **Cursor** | `cursor` | `.cursor/hooks.json` | `~/.cursor/hooks.json` | `beforeShellExecution`, `beforeReadFile`, `afterShellExecution`, `afterFileEdit` |
+| **Cursor** | `cursor` | `.cursor/hooks.json` | `~/.cursor/hooks.json` | `beforeShellExecution`, `beforeReadFile`, `beforeMCPExecution`, `afterShellExecution`, `afterFileEdit`, `afterMCPExecution` |
 | **OpenAI Codex CLI** | `codex` | `.codex/hooks.json` | `~/.codex/hooks.json` | `PreToolUse`, `PostToolUse` |
+
+### Tier 2 — Community / Lifecycle Compatible
+
+| Agent | CLI Target (`--agent`) | Workspace Hook File | Global Hook File | Lifecycle Events Wired |
+| :--- | :--- | :--- | :--- | :--- |
 | **Gemini CLI** | `gemini-cli` | `.gemini/settings.json` | `~/.gemini/settings.json` | `BeforeTool`, `AfterTool` |
 | **OpenCode** | `opencode` | `.opencode/hooks.json` | `~/.config/opencode/hooks.json` | `tool.execute.before`, `tool.execute.after` |
 | **Windsurf** | `windsurf` | `.windsurf/hooks.json` | `~/.codeium/windsurf/hooks.json` | `pre_run_command`, `pre_read_code`, `pre_write_code`, `post_run_command`, `post_write_code` |

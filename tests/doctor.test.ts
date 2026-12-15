@@ -25,12 +25,13 @@ afterEach(() => {
 });
 
 describe('hookguard doctor', () => {
-  it('passes all diagnostics in an initialized project workspace', () => {
+  it('passes all diagnostics in an initialized project workspace', async () => {
     const dir = makeTempDir();
+    const fakeHome = makeTempDir();
     const dbPath = path.join(dir, 'data.db');
-    initHookGuard({ cwd: dir, agent: 'all' });
+    initHookGuard({ cwd: dir, homeDir: fakeHome, agent: 'all' });
 
-    const report = runDoctorDiagnostics({ cwd: dir, dbPath });
+    const report = await runDoctorDiagnostics({ cwd: dir, dbPath });
     expect(report.ok).toBe(true);
 
     const byId = new Map(report.checks.map((c) => [c.id, c]));
@@ -41,14 +42,14 @@ describe('hookguard doctor', () => {
     expect(byId.get('self-test')?.status).toBe('pass');
   });
 
-  it('reports fail on invalid hookguard.yaml and corrupted agent hook JSON', () => {
+  it('reports fail on invalid hookguard.yaml and corrupted agent hook JSON', async () => {
     const dir = makeTempDir();
     const dbPath = path.join(dir, 'data.db');
     fs.writeFileSync(path.join(dir, 'hookguard.yaml'), 'version: [broken: yaml:', 'utf8');
     fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
     fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), '{invalid json', 'utf8');
 
-    const report = runDoctorDiagnostics({ cwd: dir, dbPath });
+    const report = await runDoctorDiagnostics({ cwd: dir, dbPath });
     expect(report.ok).toBe(false);
 
     const byId = new Map(report.checks.map((c) => [c.id, c]));

@@ -61,11 +61,37 @@ describe('Loop & Thrashing Detector', () => {
     expect(res.triggered).toBe(false);
   });
 
-  it('detects file thrashing when the same file is edited repeatedly in a short window', () => {
+  it('warns by default on file thrashing (threshold 10) and supports explicit file_thrash_action: block', () => {
+    expect(defaultLoopConfig.file_thrash_threshold).toBe(10);
+    expect(defaultLoopConfig.file_thrash_action).toBe('warn');
+    expect(defaultLoopConfig.action).toBe('block');
+
     const fileHash = computeTargetHash('file_write', 'src/broken.ts');
     const now = 1_700_000_000_000;
 
-    const history: HistoricalToolEvent[] = Array.from({ length: 6 }, (_, i) => ({
+    // 6 rapid edits are below the default threshold of 10 (no false-positive thrash alert)
+    const sixEdits: HistoricalToolEvent[] = Array.from({ length: 6 }, (_, i) => ({
+      actionType: 'file_write',
+      target: 'src/broken.ts',
+      normalizedHash: fileHash,
+      isError: false,
+      createdAt: now - (i + 1) * 5_000,
+    }));
+    expect(
+      evaluateLoopDetection(
+        makeEvent({
+          toolName: 'edit_file',
+          actionType: 'file_write',
+          target: 'src/broken.ts',
+          timestamp: now,
+        }),
+        sixEdits,
+        defaultLoopConfig,
+      ).triggered,
+    ).toBe(false);
+
+    // 10 rapid edits trigger a non-fatal warning by default
+    const tenEdits: HistoricalToolEvent[] = Array.from({ length: 10 }, (_, i) => ({
       actionType: 'file_write',
       target: 'src/broken.ts',
       normalizedHash: fileHash,
@@ -80,12 +106,30 @@ describe('Loop & Thrashing Detector', () => {
         target: 'src/broken.ts',
         timestamp: now,
       }),
-      history,
+      tenEdits,
       defaultLoopConfig,
     );
 
     expect(res.triggered).toBe(true);
+    expect(res.decision).toBe('warn');
     expect(res.alert?.type).toBe('file_thrash');
+    expect(res.alert?.severity).toBe('warn');
+
+    // Explicit file_thrash_action: 'block' blocks as configured
+    const strictThrashConfig = LoopDetectionSchema.parse({ file_thrash_action: 'block' });
+    const blockedRes = evaluateLoopDetection(
+      makeEvent({
+        toolName: 'edit_file',
+        actionType: 'file_write',
+        target: 'src/broken.ts',
+        timestamp: now,
+      }),
+      tenEdits,
+      strictThrashConfig,
+    );
+    expect(blockedRes.triggered).toBe(true);
+    expect(blockedRes.decision).toBe('block');
+    expect(blockedRes.alert?.severity).toBe('critical');
   });
 
   it('blocks consecutive identical shell commands with no file edits even if host omits PostToolUse error', () => {

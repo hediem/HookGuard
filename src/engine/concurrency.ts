@@ -29,7 +29,7 @@ export function isHeavyCommand(command: string, patterns: string[]): boolean {
 
 /**
  * Enforces hardware-aware heavy-command concurrency limits across parallel agent lanes
- * sharing the local SQLite database (e.g. max_concurrent=1 for next build / Docker / Playwright VRT).
+ * sharing the local SQLite database (e.g. max_concurrent=1 for next build / Docker / Playwright).
  */
 export function evaluateConcurrencyGuard(
   event: NormalizedHookEvent,
@@ -48,7 +48,7 @@ export function evaluateConcurrencyGuard(
 
   if (activeHeavy.length >= config.max_concurrent) {
     const holder = activeHeavy[0];
-    const reason = `Heavy command slot busy (${activeHeavy.length}/${config.max_concurrent} active): session "${holder.sessionId}" is currently running "${holder.target.slice(0, 60)}". Wait for it to finish before starting another build/Docker/VRT run.`;
+    const reason = `Heavy command slot busy (${activeHeavy.length}/${config.max_concurrent} active): session "${holder.sessionId}" is currently running "${holder.target.slice(0, 60)}". Wait for it to finish before starting another heavy build/Docker/test run.`;
     return {
       triggered: true,
       decision: config.action,

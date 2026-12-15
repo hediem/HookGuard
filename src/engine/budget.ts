@@ -17,7 +17,7 @@ export interface BudgetCheckResult {
 }
 
 const SAFE_PAUSE_HINT =
-  ' Safe Pause: commit WIP cleanly, update HANDOFF.md (<=15 lines), and stop without discarding changes.';
+  ' Safe Pause: wrap up cleanly without discarding uncommitted changes, summarize current status for the user, and stop.';
 
 export function estimateEventCost(
   event: NormalizedHookEvent,

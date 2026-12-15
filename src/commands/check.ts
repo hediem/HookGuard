@@ -17,7 +17,6 @@ import { lookupAntigravitySessionInfo } from '../utils/antigravity-titles.js';
 import { dispatchWebhookNotification } from '../utils/notifier.js';
 import { resolveProjectId } from '../utils/project.js';
 import { readStdinJson } from '../utils/stdin.js';
-import { processAdvisePayload } from './advise.js';
 
 export interface CheckCommandOptions {
   adapter?: AgentType;
@@ -39,7 +38,8 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
   }
 
   if (payload.hookEventName === 'PreInvocation') {
-    const adviseOut = processAdvisePayload(payload, options);
+    const { processAdvisePayload } = await import('./advise.js');
+    const adviseOut = await processAdvisePayload(payload, options);
     process.stdout.write(`${JSON.stringify(adviseOut)}\n`);
     return;
   }
@@ -49,9 +49,11 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
 
   let config: HookGuardConfig;
   try {
-    config = loadConfig(event.cwd, options.configPath, {
-      preserveLockedOnConflict: true,
-    }).config;
+    config = (
+      await loadConfig(event.cwd, options.configPath, {
+        preserveLockedOnConflict: true,
+      })
+    ).config;
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Invalid config';
     process.stderr.write(`[HookGuard] Config error, falling back to defaults: ${message}\n`);

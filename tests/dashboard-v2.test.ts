@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { parseConfigYaml } from '../src/config/loader.js';
+import { parseConfigYaml } from '../src/config/yaml-parser.js';
 import { computeTargetHash } from '../src/engine/loop-detector.js';
 import { createDashboardServer } from '../src/server/app.js';
 import { openDatabase } from '../src/storage/db.js';
@@ -94,7 +94,7 @@ describe('Dashboard v2 (SSE stream, One-Click Block Rule, Session Audit Export)'
       // 2. One-click POST /api/rules/from-event creates and persists a valid rule in hookguard.yaml
       const ruleRes = await fetch(`${base}/api/rules/from-event`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-HookGuard-Request': '1' },
         body: JSON.stringify({
           actionType: 'shell',
           target: 'npm publish --access public',

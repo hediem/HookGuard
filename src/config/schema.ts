@@ -58,8 +58,9 @@ export const LoopDetectionSchema = z.object({
   max_repeated_failures: z.number().int().min(1).default(3),
   max_same_command: z.number().int().min(2).default(5),
   command_window_seconds: z.number().int().min(10).default(180),
-  file_thrash_threshold: z.number().int().min(2).default(6),
+  file_thrash_threshold: z.number().int().min(2).default(10),
   file_thrash_window_seconds: z.number().int().min(10).default(120),
+  file_thrash_action: z.enum(['block', 'warn']).default('warn'),
   action: z.enum(['block', 'warn']).default('block'),
 });
 
@@ -99,7 +100,6 @@ export const ConcurrencyGuardSchema = z
         '\\b(pnpm|npm|yarn)\\s+(run\\s+)?build\\b',
         '\\bplaywright\\s+test\\b',
         '\\bdocker\\s+(compose\\s+)?(build|up|run)\\b',
-        '\\bvrt\\b',
       ]),
     action: z.enum(['block', 'warn']).default('block'),
   })
@@ -168,7 +168,7 @@ export const TokenMisuseSchema = z.object({
   spike_action: z.enum(['block', 'warn']).default('warn'),
   zero_progress_call_threshold: z.number().int().min(3).default(15),
   zero_progress_token_threshold: z.number().int().min(1000).default(80000),
-  misuse_action: z.enum(['block', 'warn']).default('block'),
+  misuse_action: z.enum(['block', 'warn']).default('warn'),
   warn_cooldown_calls: z.number().int().min(1).max(200).default(15),
 });
 

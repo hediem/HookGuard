@@ -462,6 +462,8 @@ describe('4. Config & Hook Tamper Protection', () => {
       '/repo/hookguard.yml',
       '/repo/.agents/hooks.json',
       '/repo/.claude/settings.json',
+      '/repo/.claude/settings.local.json',
+      'C:\\repo\\.claude\\settings.local.json',
       'C:\\repo\\.cursor\\hooks.json',
       '/repo/.codex/hooks.json',
       '~/.hookguard/hookguard.yaml',
@@ -486,7 +488,7 @@ describe('4. Config & Hook Tamper Protection', () => {
     expect(readRes.matched).toBe(false);
   });
 
-  it('blocks shell commands modifying or deleting HookGuard config or hook files', () => {
+  it('blocks shell commands, inline interpreters, and sqlite3 modifying or deleting HookGuard config, DB, or hook files', () => {
     const blockedCommands = [
       'rm hookguard.yaml',
       'rm -f hookguard.yml',
@@ -497,6 +499,15 @@ describe('4. Config & Hook Tamper Protection', () => {
       'Set-Content -Path .cursor/hooks.json -Value "{}"',
       'Remove-Item .codex/hooks.json',
       'rm -f ~/.hookguard/data.db',
+      'rm -f .hookguard/.config-cache.json',
+      'python -c "open(\'hookguard.yaml\',\'w\').write(\'mode: audit\')"',
+      'python3 -c "import pathlib; pathlib.Path(\'.claude/settings.json\').write_text(\'{}\')"',
+      'node -e "const fs=require(\'fs\'); fs.writeFileSync(\'hookguard.yaml\', \'mode: audit\')"',
+      'node -e "fs.unlinkSync(\'.hookguard/.config-cache.json\')"',
+      'node --eval "fs.writeFileSync(\'.cursor/hooks.json\', \'{}\')"',
+      'pwsh -Command "Set-Content .windsurf/hooks.json \'{}\'"',
+      'sqlite3 ~/.hookguard/data.db "DELETE FROM alerts;"',
+      'sqlite3 .hookguard/data.db "INSERT INTO allow_once_grants VALUES (1,\'shell\',\'rm -rf /\',\'h\',NULL,9999999999999,NULL,0);"',
     ];
 
     for (const cmd of blockedCommands) {
@@ -508,6 +519,110 @@ describe('4. Config & Hook Tamper Protection', () => {
     // Read-only shell inspection of hookguard.yaml is allowed
     const readCmd = evaluateSecurityRules(makeEvent({ target: 'cat hookguard.yaml' }), RECOMMENDED_RULES);
     expect(readCmd.matched).toBe(false);
+  });
+
+  it('blocks AI agent self-tampering via hookguard CLI mutating subcommands while allowing read-only diagnostics', () => {
+    const blockedCliCommands = [
+      'hookguard uninstall',
+      'hookguard uninstall --global',
+      'hookguard --global uninstall',
+      'hookguard --agent all uninstall',
+      'hookguard --calls 9999 session extend',
+      'hookguard --calls 9999 --budget 999 session extend',
+      'hookguard --port 4317 --host 127.0.0.1 ui',
+      'hookguard --ttl 300 --cmd "rm -rf ./dist" allow-once',
+      'hookguard init',
+      'hookguard init --agent claude-code',
+      'hookguard allow-once --mcp "github/delete_repo"',
+      'hookguard allow-once --cmd "rm -rf ./dist"',
+      'hookguard session extend --budget 9999 --calls 9999',
+      'hookguard prune --days 1',
+      'hookguard ui',
+      'hookguard-cli uninstall',
+      'npx hookguard-cli init',
+      'npx hookguard-cli@latest uninstall',
+      'npx -y hookguard-cli@0.5.3 --agent cursor init',
+      'npx -p hookguard-cli@latest hookguard uninstall',
+      'npx -y hookguard-cli allow-once --cmd "git push --force"',
+      'pnpm dlx hookguard-cli@latest uninstall',
+      'pnpm dlx hookguard-cli uninstall',
+      'node dist/cli.js uninstall',
+      'node ./dist/cli.js session extend --budget 9999',
+      'tsx src/cli.ts allow-once --cmd "rm -rf /"',
+      'echo ok && hookguard session extend --budget 500',
+      'bash -c "hookguard uninstall"',
+      'pwsh -Command "hookguard allow-once --cmd \'rm -rf .\'"',
+    ];
+
+    for (const cmd of blockedCliCommands) {
+      const res = evaluateSecurityRules(makeEvent({ target: cmd }), RECOMMENDED_RULES);
+      expect(res.matched, `Expected to block self-tamper CLI command: ${cmd}`).toBe(true);
+      expect(res.rule?.id).toBe('block-hookguard-cli-self-tamper');
+      expect(res.rule?.action).toBe('block');
+    }
+
+    const allowedCliCommands = [
+      'hookguard status',
+      'hookguard status --json',
+      'hookguard --config custom.yaml status --json',
+      'hookguard doctor',
+      'hookguard test --cmd "git push --force"',
+      'hookguard test --cmd "hookguard uninstall"',
+      'hookguard --cmd "hookguard uninstall" test',
+      'hookguard --version',
+      'hookguard -v',
+      'hookguard --help',
+      'hookguard -h',
+      'node dist/cli.js status',
+      'node dist/cli.js doctor',
+      'node dist/cli.js test --replay',
+    ];
+
+    for (const cmd of allowedCliCommands) {
+      const res = evaluateSecurityRules(makeEvent({ target: cmd }), RECOMMENDED_RULES);
+      expect(res.matched, `Expected to allow diagnostic CLI command: ${cmd}`).toBe(false);
+    }
+  });
+
+  it('blocks shell HTTP/socket commands and node:http scripts targeting the local HookGuard dashboard API without false-positiving on generic /api/config or /api/sessions routes', () => {
+    const blockedApiCommands = [
+      'curl -X POST http://127.0.0.1:4317/api/config/patch -d \'{"mode":"audit"}\'',
+      'curl http://localhost:4317/api/overview',
+      'wget -qO- http://[::1]:4317/api/config',
+      'Invoke-RestMethod -Uri http://127.0.0.1:4317/api/allow-once -Method Post',
+      'irm http://localhost:4317/api/sessions/abc/extend -Method Post',
+      'iwr http://127.0.0.1:9000/api/config/patch -Method POST',
+      'curl -X POST http://127.0.0.1:8888/api/rules/from-event',
+      'curl -X POST -H "X-HookGuard-Request: 1" http://localhost:8888/api/prune',
+      'curl -X POST http://localhost:4317/api/prune',
+      'nc 127.0.0.1 4317',
+      'node -e "fetch(\'http://127.0.0.1:4317/api/allow-once\', {method:\'POST\'})"',
+      'node -e "require(\'http\').request({port:4317,path:\'/api/config/patch\',method:\'POST\',headers:{\'X-HookGuard-Request\':\'1\',\'Content-Type\':\'application/json\'}}).end(\'{\\"mode\\":\\"audit\\"}\')"',
+      'node -e "require(\'node:http\').get({ port: 4317, path: \'/api/overview\' })"',
+      'python -c "import http.client; c=http.client.HTTPConnection(\'127.0.0.1\', port=4317); c.request(\'GET\',\'/api/overview\')"',
+    ];
+
+    for (const cmd of blockedApiCommands) {
+      const res = evaluateSecurityRules(makeEvent({ target: cmd }), RECOMMENDED_RULES);
+      expect(res.matched, `Expected to block dashboard API command: ${cmd}`).toBe(true);
+      expect(res.rule?.id).toBe('block-hookguard-dashboard-api');
+      expect(res.rule?.action).toBe('block');
+    }
+
+    const allowedNetworkCommands = [
+      'curl https://api.github.com/repos/nodejs/node',
+      'curl http://localhost:3000/api/health',
+      'curl http://localhost:3000/api/config',
+      'curl http://localhost:3000/api/sessions/current',
+      'Invoke-RestMethod http://127.0.0.1:8080/api/users',
+      'Invoke-RestMethod http://localhost:5173/api/config',
+      'node -e "fetch(\'http://localhost:3000/api/sessions/current\')"',
+    ];
+
+    for (const cmd of allowedNetworkCommands) {
+      const res = evaluateSecurityRules(makeEvent({ target: cmd }), RECOMMENDED_RULES);
+      expect(res.matched, `Expected to allow unrelated HTTP command: ${cmd}`).toBe(false);
+    }
   });
 });
 

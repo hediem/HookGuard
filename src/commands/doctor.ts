@@ -8,6 +8,7 @@ import { loadConfig } from '../config/loader.js';
 import type { HookGuardConfig } from '../config/schema.js';
 import { evaluateHookEvent } from '../engine/evaluator.js';
 import { openDatabase, resolveDatabasePath } from '../storage/db.js';
+import { findBinaryInPath } from '../utils/path-binary.js';
 
 export type DiagnosticStatus = 'pass' | 'warn' | 'fail';
 
@@ -38,31 +39,6 @@ function parseNodeVersion(version: string): { major: number; minor: number; patc
   return { major, minor, patch };
 }
 
-function findBinaryInPath(binName: string): string | undefined {
-  const pathEnv = process.env.PATH || process.env.Path || '';
-  if (!pathEnv) return undefined;
-
-  const dirs = pathEnv.split(path.delimiter).filter(Boolean);
-  const candidates =
-    process.platform === 'win32'
-      ? [`${binName}.cmd`, `${binName}.exe`, `${binName}.ps1`, binName]
-      : [binName];
-
-  for (const dir of dirs) {
-    for (const candidate of candidates) {
-      const fullPath = path.join(dir, candidate);
-      try {
-        if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
-          return fullPath;
-        }
-      } catch {
-        // Ignore unreadable PATH segments
-      }
-    }
-  }
-  return undefined;
-}
-
 function inspectHookFile(filePath: string): { exists: boolean; validJson: boolean; registered: boolean } {
   if (!fs.existsSync(filePath)) {
     return { exists: false, validJson: false, registered: false };
@@ -76,7 +52,9 @@ function inspectHookFile(filePath: string): { exists: boolean; validJson: boolea
   }
 }
 
-export function runDoctorDiagnostics(options: DoctorCommandOptions = {}): DoctorReport {
+export async function runDoctorDiagnostics(
+  options: DoctorCommandOptions = {},
+): Promise<DoctorReport> {
   const cwd = options.cwd ?? process.cwd();
   const checks: DiagnosticCheck[] = [];
 
@@ -104,7 +82,7 @@ export function runDoctorDiagnostics(options: DoctorCommandOptions = {}): Doctor
   // 3. Configuration validation (hookguard.yaml)
   let activeConfig: HookGuardConfig = getDefaultConfig();
   try {
-    const loaded = loadConfig(cwd, options.configPath);
+    const loaded = await loadConfig(cwd, options.configPath);
     activeConfig = loaded.config;
     checks.push({
       id: 'config-validation',
@@ -283,7 +261,7 @@ export function runDoctorDiagnostics(options: DoctorCommandOptions = {}): Doctor
 }
 
 export async function runDoctorCommand(options: DoctorCommandOptions = {}): Promise<void> {
-  const report = runDoctorDiagnostics(options);
+  const report = await runDoctorDiagnostics(options);
 
   if (options.json) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);

@@ -14,7 +14,7 @@ export interface PruneCommandOptions {
 export async function runPruneCommand(options: PruneCommandOptions = {}): Promise<void> {
   let configuredDays: number | undefined;
   try {
-    const loaded = loadConfig(options.cwd ?? process.cwd(), options.configPath);
+    const loaded = await loadConfig(options.cwd ?? process.cwd(), options.configPath);
     configuredDays = loaded.config.retention_days;
   } catch {
     // Fall back to default retention window if config has errors

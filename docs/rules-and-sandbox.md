@@ -21,11 +21,11 @@ Enable or toggle presets in `hookguard.yaml` (or with **1 click** in `hookguard 
 
 | Preset | Default | What It Protects |
 | :--- | :---: | :--- |
-| **`recommended`** | Enabled | Blocks recursive forced deletes (Unix & Windows PowerShell), `git push --force`, `git reset --hard`, `curl \| sh`, `.env`/private key reads & symlinks (`realpath` + dangling `lstat` resolution), `~/.ssh`/`~/.aws`/`~/.kube` credentials, `/proc/*/environ` & inline `node -e` / `python -c` env dumps, git history secret hunting (`git log -S`), network data exfiltration (`curl -d @.env`), and tampering with HookGuard config/hook files. Allows `.env.example` / `.env.sample` / `.env.template`. |
+| **`recommended`** | Enabled | Blocks recursive forced deletes (Unix & Windows PowerShell), `git push --force`, `git reset --hard`, `curl \| sh`, `.env`/private key reads & symlinks (`realpath` + dangling `lstat` resolution), `~/.ssh`/`~/.aws`/`~/.kube` credentials, `/proc/*/environ` & inline `node -e` / `python -c` env dumps, git history secret hunting (`git log -S`), network data exfiltration (`curl -d @.env`), and self-tampering against HookGuard CLI subcommands, local dashboard `/api/*` endpoints, `hookguard.yaml`, `.hookguard/data.db`, or agent hook files. Allows `.env.example` / `.env.sample` / `.env.template`. |
 | **`database-safe`** | Opt-in | Blocks `DROP TABLE/DATABASE/SCHEMA`, `TRUNCATE`, unqualified `DELETE FROM` without a `WHERE` clause, and destructive ORM resets (`prisma migrate reset`, `drizzle-kit drop`). |
 | **`cloud-safe`** | Opt-in | Blocks `terraform destroy`, `kubectl delete ns` / `--all`, `aws s3 rm --recursive` / `rb --force`, and `docker compose down -v`. |
 | **`mcp-safe`** | Opt-in | Blocks destructive SQL in MCP arguments (`args_regex`), blocks `delete`/`destroy`/`purge`/`revoke` MCP mutations, and requires confirmation (`warn`) before MCP tools send emails/messages or trigger billing charges/refunds. |
-| **`autonomous`** | Opt-in | Strict human-authority boundary for unattended runs: blocks `git push`, `main`/`master` branch checkout or merge, WIP discards (`git checkout -- .`), VRT snapshot tampering, and Docker volume pruning. |
+| **`autonomous`** | Opt-in | Strict human-authority boundary for unattended runs: blocks `git push`, `main`/`master` branch checkout or merge, WIP discards (`git checkout -- .`), test snapshot overwrites (`__snapshots__`, `*.snap`), and Docker volume pruning. |
 
 ---
 

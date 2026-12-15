@@ -56,9 +56,9 @@ export interface ReplayTestResult {
   changes: ReplayChange[];
 }
 
-export function testSingleTarget(options: RuleTestOptions): SingleRuleTestResult {
+export async function testSingleTarget(options: RuleTestOptions): Promise<SingleRuleTestResult> {
   const cwd = options.cwd ?? process.cwd();
-  const { config, configPath } = loadConfig(cwd, options.configPath);
+  const { config, configPath } = await loadConfig(cwd, options.configPath);
 
   const isCommand = Boolean(options.cmd);
   const isMcp = Boolean(options.mcp);
@@ -115,9 +115,9 @@ export function testSingleTarget(options: RuleTestOptions): SingleRuleTestResult
   };
 }
 
-export function replayStoredEvents(options: RuleTestOptions): ReplayTestResult {
+export async function replayStoredEvents(options: RuleTestOptions): Promise<ReplayTestResult> {
   const cwd = options.cwd ?? process.cwd();
-  const { config, configPath } = loadConfig(cwd, options.configPath);
+  const { config, configPath } = await loadConfig(cwd, options.configPath);
   const limit = options.limit && options.limit > 0 ? options.limit : 200;
 
   const db = openDatabase(options.dbPath);
@@ -193,7 +193,7 @@ export function replayStoredEvents(options: RuleTestOptions): ReplayTestResult {
 
 export async function runTestCommand(options: RuleTestOptions = {}): Promise<void> {
   if (options.replay) {
-    const result = replayStoredEvents(options);
+    const result = await replayStoredEvents(options);
     if (options.json) {
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
       return;
@@ -228,7 +228,7 @@ export async function runTestCommand(options: RuleTestOptions = {}): Promise<voi
     return;
   }
 
-  const result = testSingleTarget(options);
+  const result = await testSingleTarget(options);
   if (options.json) {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     return;

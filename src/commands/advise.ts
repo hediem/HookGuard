@@ -22,10 +22,10 @@ export interface AdviseCommandOptions {
   configPath?: string;
 }
 
-export function processAdvisePayload(
+export async function processAdvisePayload(
   payload: Record<string, unknown>,
   options: AdviseCommandOptions = {},
-): Record<string, unknown> {
+): Promise<Record<string, unknown>> {
   // In Antigravity PreInvocation, invocationNum === 0 marks the start of a new user turn
   // (protojson may omit default 0, whereas follow-up calls within a tool loop send 1, 2, ...).
   const rawInv = payload.invocationNum;
@@ -45,7 +45,7 @@ export function processAdvisePayload(
 
   let config: HookGuardConfig;
   try {
-    config = loadConfig(event.cwd, options.configPath).config;
+    config = (await loadConfig(event.cwd, options.configPath)).config;
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Invalid config';
     process.stderr.write(`[HookGuard] Config error, falling back to defaults: ${message}\n`);
@@ -163,6 +163,6 @@ export async function runAdviseCommand(options: AdviseCommandOptions = {}): Prom
     return;
   }
 
-  const response = processAdvisePayload(payload, options);
+  const response = await processAdvisePayload(payload, options);
   process.stdout.write(`${JSON.stringify(response)}\n`);
 }

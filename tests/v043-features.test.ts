@@ -337,7 +337,7 @@ describe('HookGuard v0.4.3 Dogfooding Fixes & CLI/Dashboard Upgrades', () => {
     try {
       const resp = await fetch(`http://127.0.0.1:${port}/api/sessions/capped-sess/extend`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-HookGuard-Request': '1' },
         body: JSON.stringify({ addCalls: 5, addBudgetUsd: 2.5 }),
       });
       expect(resp.status).toBe(200);

@@ -18,7 +18,7 @@ budget:
   warn_at_percent: 80          # Emit warning at 80%
   block_at_percent: 100        # Enforce cap at 100%
   on_exceed: block             # block | warn
-  safe_pause_guidance: true    # Instructs agent to commit WIP cleanly instead of discarding
+  safe_pause_guidance: true    # Instructs agent to wrap up cleanly and summarize status without discarding changes
   exact_usage_ingestion: true  # Parse exact tokens from local agent JSONL transcripts
 ```
 
@@ -49,9 +49,10 @@ loop_detection:
   max_repeated_failures: 3        # Same failing command 3x in a row with zero file edits
   max_same_command: 5             # Same command >5x inside command_window_seconds
   command_window_seconds: 180
-  file_thrash_threshold: 6        # Editing the exact same file 6+ times in 120s
+  file_thrash_threshold: 10       # Editing the exact same file 10+ times in 120s
   file_thrash_window_seconds: 120
-  action: block
+  file_thrash_action: warn        # warn (default) | block
+  action: block                   # Hard-blocks repeated failing / consecutive command loops
 
 token_misuse:
   enabled: true
@@ -59,13 +60,13 @@ token_misuse:
   spike_action: warn
   zero_progress_call_threshold: 15   # 15+ read/search calls with zero file writes
   zero_progress_token_threshold: 80000
-  misuse_action: block
+  misuse_action: warn             # warn (default, avoids interrupting read-heavy reviews) | block
   warn_cooldown_calls: 15
 ```
 
-- **Consecutive & Ping-Pong Command Loops:** Normalizes shell command whitespace/quotes and blocks repetitive failing retries when no file was edited in between.
-- **File Thrashing:** Stops agents editing the same file in circles within a tight time window.
-- **Zero-Progress Token Burn:** Distinguishes productive heavy coding sessions (where files are being written) from stalled exploration loops burning `80K+` tokens across `15+` consecutive read-only steps.
+- **Consecutive & Ping-Pong Command Loops (`action: block`):** Normalizes shell command whitespace/quotes and blocks repetitive failing retries when no file was edited in between.
+- **File Thrashing (`file_thrash_action: warn`):** Warns by default when an agent edits the same file 10+ times within 120s (can be set to `block` for strict unattended runs).
+- **Zero-Progress Token Burn (`misuse_action: warn`):** Distinguishes productive heavy coding sessions (where source files are being written) from stalled exploration loops burning `80K+` tokens across `15+` consecutive read-only steps, warning with a 15-call cooldown so deep investigation and code-review sessions aren't abruptly blocked.
 
 ---
 

@@ -1,14 +1,14 @@
 # HookGuard
 
-**Lightweight local guardrail, loop detector, and token budget controller for AI coding agents.**
+**Vendor-neutral cross-agent flight recorder, loop breaker, accidental-footgun guardrail, and FinOps circuit breaker for AI coding agents.**
 
 [![npm version](https://img.shields.io/npm/v/hookguard-cli.svg)](https://www.npmjs.com/package/hookguard-cli)
 [![npm downloads](https://img.shields.io/npm/dm/hookguard-cli.svg)](https://www.npmjs.com/package/hookguard-cli)
 [![License: MIT](https://img.shields.io/badge/License-MIT-indigo.svg)](./LICENSE)
 [![Node >= 22.5](https://img.shields.io/badge/Node-%3E%3D22.5-emerald.svg)](https://nodejs.org/)
-[![Tests](https://img.shields.io/badge/Tests-132%20passing-brightgreen.svg)](#development--contributing)
+[![Tests](https://img.shields.io/badge/Tests-140%20passing-brightgreen.svg)](#development--contributing)
 
-HookGuard runs locally as a synchronous lifecycle hook (**<50ms overhead**) in front of **8 AI coding agents** — **Claude Code**, **Antigravity**, **Cursor**, **OpenAI Codex CLI**, **Gemini CLI**, **OpenCode**, **Windsurf**, and **Cline / Roo Code**. It stops destructive commands, blocks secret leaks via Secret/PII DLP and canonical `realpath` symlink checks, catches unproductive retry loops before they burn your token budget, advises non-blockingly when heavy active context windows need `/compact`, and gives you a live SSE local control center over SQLite.
+HookGuard runs locally as a synchronous user-space lifecycle hook (**<50ms engine overhead**, zero-Zod/zero-YAML cached hot path) across **multiple AI coding agents** — **Claude Code**, **Antigravity**, **Cursor**, **OpenAI Codex CLI**, **Gemini CLI**, **OpenCode**, **Windsurf**, and **Cline / Roo Code**. It records a unified SQLite flight log across all your agents, prevents accidental destructive commands and secret commits via Secret/PII DLP and canonical `realpath` symlink checks, breaks failing retry loops and runaway token spend before they drain your budget, advises non-blockingly when heavy active context windows need `/compact`, and provides a hardened local SSE web control center.
 
 ![HookGuard Terminal Demo](https://raw.githubusercontent.com/hediem/HookGuard/main/docs/screenshots/demo.gif)
 
@@ -44,24 +44,50 @@ Developers running autonomous coding agents hit three recurring problems:
 
 ## Supported Agents
 
-| Agent | Project Hook File | Global Hook File | Auto-Detect |
-| :--- | :--- | :--- | :---: |
-| **Claude Code** | `.claude/settings.json` | `~/.claude/settings.json` | Yes |
-| **Antigravity** | `.agents/hooks.json` | `~/.gemini/config/hooks.json` | Yes |
-| **Cursor** | `.cursor/hooks.json` | `~/.cursor/hooks.json` | Yes |
-| **Codex CLI** | `.codex/hooks.json` | `~/.codex/hooks.json` | Yes |
-| **Gemini CLI** | `.gemini/settings.json` | `~/.gemini/settings.json` | Yes |
-| **OpenCode** | `.opencode/hooks.json` | `~/.config/opencode/hooks.json` | Yes |
-| **Windsurf** | `.windsurf/hooks.json` | `~/.codeium/windsurf/hooks.json` | Yes |
-| **Cline / Roo Code** | `.clinerules/hooks/hooks.json` | `~/.cline/hooks.json` | Yes |
+`hookguard init` automatically detects which agents are installed in your workspace or home directory so clean repositories are never polluted with unused agent config folders.
+
+### Tier 1 — First-Class & Deeply Verified
+
+Full lifecycle verification, E2E test coverage, MCP tool interception, and exact local transcript token/context ingestion (where exposed by the host):
+
+| Agent | Project Hook File | Global Hook File | Lifecycle Coverage |
+| :--- | :--- | :--- | :--- |
+| **Claude Code** | `.claude/settings.json` | `~/.claude/settings.json` | `PreToolUse`, `PostToolUse` + exact JSONL usage & `/compact` advisor |
+| **Antigravity** | `.agents/hooks.json` | `~/.gemini/config/hooks.json` | `PreInvocation` (`advise`), `PreToolUse`, `PostToolUse` + exact `PLANNER_RESPONSE` usage |
+| **Cursor** | `.cursor/hooks.json` | `~/.cursor/hooks.json` | `beforeShellExecution`, `beforeReadFile`, `beforeMCPExecution`, `afterShellExecution`, `afterFileEdit`, `afterMCPExecution` |
+| **Codex CLI** | `.codex/hooks.json` | `~/.codex/hooks.json` | `PreToolUse`, `PostToolUse` (`Bash`, `apply_patch`, MCP) + exact JSONL usage |
+
+### Tier 2 — Community / Lifecycle Compatible
+
+Adapter-compatible via each agent's documented JSON hook protocol:
+
+| Agent | Project Hook File | Global Hook File | Lifecycle Events Wired |
+| :--- | :--- | :--- | :--- |
+| **Gemini CLI** | `.gemini/settings.json` | `~/.gemini/settings.json` | `BeforeTool`, `AfterTool` |
+| **OpenCode** | `.opencode/hooks.json` | `~/.config/opencode/hooks.json` | `tool.execute.before`, `tool.execute.after` |
+| **Windsurf** | `.windsurf/hooks.json` | `~/.codeium/windsurf/hooks.json` | `pre_run_command`, `pre_read_code`, `pre_write_code`, `post_run_command`, `post_write_code` |
+| **Cline / Roo Code** | `.clinerules/hooks/hooks.json` | `~/.cline/hooks.json` | `PreToolUse`, `PostToolUse` |
+
+---
+
+## Security Model & OS Sandboxing
+
+HookGuard operates as a **user-space lifecycle hook** designed to stop **accidental destructive footguns, credential leaks, self-tampering commands, and runaway token/cost loops** across coding agents. It is built to **complement — not replace — kernel-level OS sandboxes** (such as Claude Code `/sandbox`, Codex Seatbelt/Landlock, or Docker Sandboxes):
+
+- **Defense-in-Depth Pairing:** Use your agent's kernel/container sandbox to enforce hard OS syscall, network, and filesystem isolation against untrusted code execution; pair it with HookGuard for cross-agent flight recording, Secret DLP on allowed workspace writes/MCP calls, retry-loop breaking, `/compact` context hygiene, and session/daily/project FinOps circuit breakers.
+- **Known Host Hook Boundaries:**
+  - **`workspace_jail`** governs structured file tool calls (`file_read` / `file_write`) with canonical `realpath` + fail-closed dangling symlink checks; arbitrary child processes spawned inside an allowed shell command require an OS sandbox for kernel path confinement.
+  - **Cursor** exposes pre-execution hooks for shell (`beforeShellExecution`), file reads (`beforeReadFile`), and MCP (`beforeMCPExecution`), whereas file edits only emit post-execution `afterFileEdit`.
+  - **OpenAI Codex CLI** invokes `PreToolUse` for `Bash`, `apply_patch`, and MCP tools, while Codex's internal read-only file viewer bypasses `PreToolUse`.
+- **Self-Tamper & Local Dashboard Hardening:** Built-in `recommended` rules block AI agents from running mutating `hookguard` operator commands (`uninstall`, `init`, `allow-once`, `session`, `prune`, `ui`), modifying `hookguard.yaml` / `.hookguard/` / hook JSONs via shell or inline interpreters (`python -c`, `node -e`, `sqlite3`), or calling the local dashboard API (`127.0.0.1:4317`). The local server enforces loopback `Host` validation (DNS-rebinding protection), strict `Origin` checks, and `X-HookGuard-Request: 1` + `application/json` CSRF guards on all mutating endpoints.
 
 ---
 
 ## Key Features
 
-- **Ultra-Low Overhead (<50ms):** Bundled ESM CLI (~104 KB), zero-dependency hot path, native `node:sqlite` in WAL mode with concurrent write protection, and a lazy-loaded dashboard server (~12–20ms typical check latency).
-- **Declarative Security Rules & Team Policy Inheritance (`hookguard.yaml`):** Block or warn on dangerous shell commands (Unix & Windows), sensitive file reads/writes, and **MCP tool calls (`target: mcp` + `args_regex`)** using `regex`, `prefix`, and `glob` matchers. Supports `extends:` for inheriting shared team/org base YAML policies (with cycle detection, rule ID overrides, and optional `locked: true` non-overridable team rules), canonical `realpath` + fail-closed `lstat`/`readlink` dangling symlink resolution, optional **`workspace_jail`** boundary confinement, personal credential store & **data-exfiltration** blocking (`~/.ssh`, `~/.aws`, `~/.kube`, `curl -d @.env`), `/proc/*/environ` & inline interpreter (`node -e` / `python -c`) env-dump blocking, obfuscated/glob `.env` read protection, git history secret-leak blocking (`git show`/`log`/`diff`/`cat-file` + `-S`/`-G` secret searches with credential-rotation alerts), tamper protection for HookGuard config/hook files across all 8 agents, and opt-in `autonomous`, `database-safe`, `cloud-safe`, and `mcp-safe` presets. Allows safe `.env.example` / `.env.sample` / `.env.template` files out of the box and supports `enforce` and `audit` (shadow) modes.
-- **Loop, File Thrashing & Behavioral Token-Misuse Detector:** Automatically blocks repeated consecutive or ping-pong shell commands when no files changed in between, rapid repeated edits to the same file, single-step **Token Spikes** (`token_spike`), and **Zero-Progress Token Burn** (`token_misuse` with configurable warning cooldowns) — stopping unproductive token waste synchronously in `<50ms` without penalizing heavy productive coding sessions.
+- **Lean Hot Path (<50ms Engine):** Lazy-split ESM CLI dispatcher (`~9.6 KB`), zero-Zod and zero-YAML `.config-cache.json` hot path, native `node:sqlite` in WAL mode with concurrent write protection, and a lazy-loaded dashboard server.
+- **Declarative Security Rules & Team Policy Inheritance (`hookguard.yaml`):** Block or warn on dangerous shell commands (Unix & Windows), sensitive file reads/writes, and **MCP tool calls (`target: mcp` + `args_regex`)** using `regex`, `prefix`, and `glob` matchers. Supports `extends:` for inheriting shared team/org base YAML policies (with cycle detection, rule ID overrides, and optional `locked: true` non-overridable team rules), canonical `realpath` + fail-closed `lstat`/`readlink` dangling symlink resolution, optional **`workspace_jail`** boundary confinement, personal credential store & **data-exfiltration** blocking (`~/.ssh`, `~/.aws`, `~/.kube`, `curl -d @.env`), `/proc/*/environ` & inline interpreter (`node -e` / `python -c`) env-dump blocking, obfuscated/glob `.env` read protection, git history secret-leak blocking (`git show`/`log`/`diff`/`cat-file` + `-S`/`-G` secret searches with credential-rotation alerts), self-tamper protection across HookGuard CLI/API/config/DB/hook files, and opt-in `autonomous`, `database-safe`, `cloud-safe`, and `mcp-safe` presets. Allows safe `.env.example` / `.env.sample` / `.env.template` files out of the box and supports `enforce` and `audit` (shadow) modes.
+- **Loop, File Thrashing & Behavioral Token-Misuse Detector:** Automatically blocks repeated consecutive or ping-pong failing shell commands when no files changed in between, and warns by default on rapid single-file thrashing (`file_thrash_action: warn`), single-step **Token Spikes** (`token_spike`), and **Zero-Progress Token Burn** (`misuse_action: warn` with configurable warning cooldowns) — catching unproductive token waste without hard-blocking read-heavy investigation or architecture review sessions.
 - **Secret / PII DLP & `PostToolUse` Output Scanner (`secret_dlp` & `output_scanner`):** Fast (<5ms), zero-dependency scanner on `file_write` content, `shell` arguments, and `mcp` arguments catching hardcoded OpenAI/Anthropic `sk-` keys, GitHub `ghp_`/`github_pat_` tokens, AWS `AKIA` keys, Google `AIza` keys, Slack `xox` tokens, PEM private keys, JWT/Bearer tokens, and optional high-entropy secrets — plus `PostToolUse` scanning for accidental secret leaks in tool stdout and indirect prompt-injection / steganographic Unicode smuggling.
 - **Local SQLite Telemetry, Session/Daily/Project Budget Caps & `Allow-Once` Leases:** Persists sessions, tool calls, and alerts in `~/.hookguard/data.db` with exact JSONL transcript usage ingestion (Claude Code, Codex CLI, and Antigravity `PLANNER_RESPONSE`), per-session, **daily (`daily_limit_usd`)**, and **project-wide (`project_limit_usd`)** 80% warning / 100% cap thresholds, live per-session turn/budget extension (`hookguard session extend`), short-lived single-use `hookguard allow-once` leases (so you never have to weaken `hookguard.yaml` for a one-off command), telemetry pruning (`hookguard prune`), and fire-and-forget background webhook notifications (Slack, Discord, Telegram, or JSON).
 - **Smart Non-Blocking `/compact` Context Advisor (`context_advisor`):** Tracks instantaneous active context window size (`<2ms` tail reader across Antigravity, Claude Code, and Codex transcripts), emits non-blocking inline `/compact` reminders at `warn_tokens` (140K) / `critical_tokens` (200K) with a 40K-token cooldown (never opening `ask`/`force_ask` dialogs!), and automatically resets warnings + increments `Compacted ×N` when `/compact` runs (`CHECKPOINT`, `compact_boundary`, or `>45%` token drop).
@@ -96,7 +122,7 @@ Developers running autonomous coding agents hit three recurring problems:
 
 | Capability | HookGuard | Single-purpose hook scripts |
 | :--- | :---: | :---: |
-| Multi-agent (8 agents: `Claude Code`, `Antigravity`, `Cursor`, `Codex CLI`, `Gemini CLI`, `OpenCode`, `Windsurf`, `Cline / Roo Code`) | Yes (`npx hookguard-cli init`) | Usually Claude Code only |
+| Multi-agent (Tier 1: `Claude Code`, `Antigravity`, `Cursor`, `Codex CLI`; Tier 2: `Gemini CLI`, `OpenCode`, `Windsurf`, `Cline / Roo Code`) | Yes (`npm i -g hookguard-cli && hookguard init`) | Usually Claude Code only |
 | Security guardrails (Unix + Windows + `realpath` symlink + `workspace_jail` + Secret/PII DLP + `PostToolUse` output scanner + `database-safe` / `cloud-safe` / `mcp-safe` presets) | Yes | Partial |
 | Loop, file-thrashing & zero-progress token-misuse detector | Yes | Separate tool |
 | Session, daily & project USD/turn budget caps (exact JSONL ingestion + 1-click live `+100 Calls` / `+$5` / `Allow-Once` recovery) | Yes | Separate tool |
@@ -114,18 +140,14 @@ Developers running autonomous coding agents hit three recurring problems:
 - **Node.js >= 22.5** (uses built-in `node:sqlite` — no `node-gyp` / C++ compilation required)
 - `pnpm` (for building from source)
 
-### Install via npm (Zero-Friction)
+### Install via npm
+
+Agent lifecycle hooks invoke `hookguard` directly from your `PATH`, so install `hookguard-cli` globally first:
 
 ```bash
 npm install -g hookguard-cli
 hookguard init
 hookguard doctor
-```
-
-Or run directly with `npx`:
-
-```bash
-npx hookguard-cli init
 ```
 
 ### Install as a Claude Code Plugin or Agent Skill
@@ -157,7 +179,7 @@ npm link
 hookguard init
 ```
 
-This creates `hookguard.yaml` in your project root and safely merges HookGuard hooks into your workspace's agent config files (`.claude/settings.json`, `.agents/hooks.json`, `.cursor/hooks.json`, `.codex/hooks.json`, `.gemini/settings.json`, `.opencode/hooks.json`, `.windsurf/hooks.json`, and `.clinerules/hooks/hooks.json`) without overwriting existing hooks.
+This creates `hookguard.yaml` in your project root and smartly merges HookGuard hooks **only** for agents detected in your workspace or user home directory (avoiding unnecessary config folders in clean Git repositories) without overwriting existing hooks.
 
 Target a single agent or auto-detect and wire all installed agents globally:
 ```bash
@@ -178,7 +200,7 @@ Make sure `hookguard` is available on your `PATH` (via `npm link` / global insta
 
 - **Claude Code:** Reads `.claude/settings.json` (project) or `~/.claude/settings.json` (global). Intercepts `Bash`, `Read`, `Edit`, `Write`, and MCP tool calls via `PreToolUse` / `PostToolUse`.
 - **Antigravity:** Reads `.agents/hooks.json` at the workspace root or `~/.gemini/config/hooks.json` (global). Intercepts `run_command`, `read_file`, `edit_file`, `write_file`, and MCP tools via `PreToolUse` / `PostToolUse`, and runs non-blocking turn-start `/compact` context checks via `PreInvocation` (`hookguard advise`). Maps `warn` to `force_ask` so Auto-Run / Always-Allow cache never silently bypasses warnings.
-- **Cursor:** Reads `.cursor/hooks.json` (project) or `~/.cursor/hooks.json` (global). Intercepts `beforeShellExecution`, `beforeReadFile`, `afterShellExecution`, and `afterFileEdit`.
+- **Cursor:** Reads `.cursor/hooks.json` (project) or `~/.cursor/hooks.json` (global). Intercepts `beforeShellExecution`, `beforeReadFile`, `beforeMCPExecution`, `afterShellExecution`, `afterFileEdit`, and `afterMCPExecution`.
 - **OpenAI Codex CLI:** Reads `.codex/hooks.json` (project) or `~/.codex/hooks.json` (global).
   1. Enable hooks in `~/.codex/config.toml` (or `%USERPROFILE%\.codex\config.toml` on Windows):
      ```toml
@@ -263,8 +285,9 @@ loop_detection:
   max_repeated_failures: 3
   max_same_command: 5
   command_window_seconds: 180
-  file_thrash_threshold: 6
+  file_thrash_threshold: 10
   file_thrash_window_seconds: 120
+  file_thrash_action: warn
   action: block
 
 budget:
@@ -314,7 +337,7 @@ hookguard CLI (bundled ESM hot path, <50ms)
 pnpm typecheck                  # TypeScript strict check (CLI/core)
 pnpm --dir web exec tsc --noEmit # TypeScript strict check (Dashboard UI)
 pnpm build                      # Build CLI bundle + React dashboard
-pnpm test                       # Run all 125 unit, storage, concurrency, security-hardening, server, benchmark & E2E tests
+pnpm test                       # Run all 140 unit, storage, concurrency, security-hardening, server, benchmark & E2E tests
 ```
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for guidelines on adding new agent adapters or rules.

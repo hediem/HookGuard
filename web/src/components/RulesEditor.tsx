@@ -41,7 +41,6 @@ const GUARD_TOGGLES = [
   { key: 'context_advisor', label: 'Context /compact Advisor' },
   { key: 'workspace_jail', label: 'Workspace Jail' },
   { key: 'output_scanner', label: 'Output Scanner' },
-  { key: 'concurrency_guard', label: 'Concurrency Guard' },
 ] as const;
 
 export const RulesEditor: React.FC<RulesEditorProps> = ({

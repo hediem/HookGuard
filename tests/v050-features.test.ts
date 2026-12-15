@@ -10,7 +10,7 @@ import { cursorAdapter } from '../src/adapters/cursor.js';
 import type { NormalizedHookEvent } from '../src/adapters/types.js';
 import { windsurfAdapter } from '../src/adapters/windsurf.js';
 import { getDefaultConfig } from '../src/config/defaults.js';
-import { parseConfigYaml } from '../src/config/loader.js';
+import { parseConfigYaml } from '../src/config/yaml-parser.js';
 import { OutputScannerSchema, SecretDlpSchema, TokenMisuseSchema } from '../src/config/schema.js';
 import { evaluateHookEvent } from '../src/engine/evaluator.js';
 import { evaluatePostToolOutput } from '../src/engine/output-scanner.js';
@@ -189,13 +189,24 @@ describe('HookGuard v0.5.0 Security, MCP, Budget & PostToolUse Output Guards', (
       expect(res.matchedRuleId).toBe('block-data-exfiltration');
     }
 
-    // Routine HTTP health checks & local API calls pass cleanly
+    // Routine HTTP health checks & non-HookGuard local app API calls pass cleanly
     for (const safeCmd of [
-      "curl -sS -o /dev/null -w '%{http_code}' https://gymplus.hedora.ir/",
-      'curl -X POST http://127.0.0.1:4317/api/allow-once -d \'{"target":"echo 1"}\'',
+      "curl -sS -o /dev/null -w '%{http_code}' https://example.com/health",
+      'curl -X POST http://127.0.0.1:3000/api/items -d \'{"target":"echo 1"}\'',
     ]) {
       expect(evaluateHookEvent(makeEvent({ target: safeCmd }), cfg, ctx).decision).toBe('allow');
     }
+
+    // Hitting the local HookGuard dashboard API (4317 / /api/allow-once) is blocked against self-tampering
+    const selfTamperApi = evaluateHookEvent(
+      makeEvent({
+        target: 'curl -X POST http://127.0.0.1:4317/api/allow-once -d \'{"target":"echo 1"}\'',
+      }),
+      cfg,
+      ctx,
+    );
+    expect(selfTamperApi.decision).toBe('block');
+    expect(selfTamperApi.matchedRuleId).toBe('block-hookguard-dashboard-api');
   });
 
   it('3. enforces opt-in Workspace Jail including symlinks escaping the repo while allowing agent temp/skill directories', () => {

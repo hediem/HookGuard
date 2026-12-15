@@ -160,14 +160,15 @@ export function evaluateLoopDetection(
     ).length;
 
     if (editsInWindow >= config.file_thrash_threshold) {
+      const thrashAction = config.file_thrash_action ?? 'warn';
       const reason = `File thrashing detected: "${event.target}" was edited ${editsInWindow} times in the last ${config.file_thrash_window_seconds}s.`;
       return {
         triggered: true,
-        decision: config.action,
+        decision: thrashAction,
         reason,
         alert: {
           type: 'file_thrash',
-          severity: config.action === 'block' ? 'critical' : 'warn',
+          severity: thrashAction === 'block' ? 'critical' : 'warn',
           ruleId: 'loop-file-thrash',
           title: 'Rapid repeated file edits',
           message: reason,

@@ -42,7 +42,7 @@ export async function runLogCommand(options: LogCommandOptions = {}): Promise<vo
 
   let config: HookGuardConfig;
   try {
-    config = loadConfig(event.cwd, options.configPath).config;
+    config = (await loadConfig(event.cwd, options.configPath)).config;
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Invalid config';
     process.stderr.write(`[HookGuard] Config error, falling back to defaults: ${message}\n`);

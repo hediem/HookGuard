@@ -7,7 +7,6 @@ import {
 } from '../adapters/types.js';
 import { resolveEffectiveRules } from '../config/defaults.js';
 import type { HookGuardConfig } from '../config/schema.js';
-import { evaluateBloatDetection } from './bloat-detector.js';
 import {
   estimateEventCost,
   evaluateBudget,
@@ -101,18 +100,11 @@ export function evaluateHookEvent(
     applyCandidate(dlpResult.decision, dlpResult.reason, dlpResult.alert?.ruleId);
   }
 
-  // 3. Loop & thrashing detection
+  // 4. Loop & thrashing detection
   const loopResult = evaluateLoopDetection(event, context.recentEvents, config.loop_detection);
   if (loopResult.triggered && loopResult.decision && loopResult.reason) {
     if (loopResult.alert) alerts.push(loopResult.alert);
     applyCandidate(loopResult.decision, loopResult.reason, loopResult.alert?.ruleId);
-  }
-
-  // 3. Anti-bloat / bureaucracy detection
-  const bloatResult = evaluateBloatDetection(event, context.recentEvents, config.bloat_detection);
-  if (bloatResult.triggered && bloatResult.decision && bloatResult.reason) {
-    if (bloatResult.alert) alerts.push(bloatResult.alert);
-    applyCandidate(bloatResult.decision, bloatResult.reason, bloatResult.alert?.ruleId);
   }
 
   // 5. Token spike & progress-aware behavioral misuse detection

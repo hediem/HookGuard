@@ -609,7 +609,7 @@ describe('Context /compact Advisor & Exact Antigravity Transcript Usage', () => 
       // Toggle context_advisor off via POST /api/config/patch
       const patchRes = await fetch(`${baseUrl}/api/config/patch`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-HookGuard-Request': '1' },
         body: JSON.stringify({ features: { context_advisor: false } }),
       });
       expect(patchRes.status).toBe(200);
@@ -648,7 +648,7 @@ describe('Context /compact Advisor & Exact Antigravity Transcript Usage', () => 
     process.env.HOOKGUARD_DB = dbPath;
     try {
       const { processAdvisePayload } = await import('../src/commands/advise.js');
-      const preCompactAdvise = processAdvisePayload(
+      const preCompactAdvise = await processAdvisePayload(
         {
           hookEventName: 'PreInvocation',
           conversationId: 'live-compact-sess',
@@ -720,7 +720,7 @@ describe('Context /compact Advisor & Exact Antigravity Transcript Usage', () => 
       process.env.HOOKGUARD_DB = dbPath;
       try {
         const { processAdvisePayload } = await import('../src/commands/advise.js');
-        const postCompactAdvise = processAdvisePayload(
+        const postCompactAdvise = await processAdvisePayload(
           {
             hookEventName: 'PreInvocation',
             conversationId: 'live-compact-sess',
@@ -790,7 +790,7 @@ describe('Context /compact Advisor & Exact Antigravity Transcript Usage', () => 
 
     try {
       const { processAdvisePayload } = await import('../src/commands/advise.js');
-      const warnLevelOut = processAdvisePayload(
+      const warnLevelOut = await processAdvisePayload(
         {
           hookEventName: 'PreInvocation',
           conversationId: 'subagent-conv-01',
@@ -815,7 +815,7 @@ describe('Context /compact Advisor & Exact Antigravity Transcript Usage', () => 
         'utf8',
       );
 
-      const critLevelOut = processAdvisePayload(
+      const critLevelOut = (await processAdvisePayload(
         {
           hookEventName: 'PreInvocation',
           conversationId: 'subagent-conv-01',
@@ -824,7 +824,7 @@ describe('Context /compact Advisor & Exact Antigravity Transcript Usage', () => 
           invocationNum: 0,
         },
         { adapter: 'antigravity', configPath: cfgPath },
-      ) as {
+      )) as {
         injectSteps?: Array<{
           systemMessage?: { systemMessage?: string; metadata?: { user_markdown?: string } };
         }>;

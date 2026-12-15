@@ -285,7 +285,21 @@ export function isSubagentSession(session?: SessionRecord | null): boolean {
 }
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+  const method = (init?.method ?? 'GET').toUpperCase();
+  const isMutating = method === 'POST' || method === 'PUT' || method === 'DELETE';
+  const mergedHeaders = new Headers(init?.headers);
+
+  if (isMutating) {
+    mergedHeaders.set('X-HookGuard-Request', '1');
+    if (!mergedHeaders.has('Content-Type')) {
+      mergedHeaders.set('Content-Type', 'application/json');
+    }
+  }
+
+  const res = await fetch(url, {
+    ...init,
+    headers: mergedHeaders,
+  });
   const data = await res.json();
   if (!res.ok) {
     throw new Error(data?.error ?? `Request failed (${res.status})`);

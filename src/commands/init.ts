@@ -2,9 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_CONFIG_YAML } from '../config/defaults.js';
+import { findBinaryInPath } from '../utils/path-binary.js';
 
-export type InitTarget =
-  | 'all'
+export type SpecificInitAgent =
   | 'claude-code'
   | 'antigravity'
   | 'cursor'
@@ -14,12 +14,15 @@ export type InitTarget =
   | 'windsurf'
   | 'cline';
 
+export type InitTarget = 'all' | SpecificInitAgent;
+
 export interface InitCommandOptions {
   cwd?: string;
   homeDir?: string;
   agent?: InitTarget;
   force?: boolean;
   global?: boolean;
+  pathEnv?: string;
 }
 
 export interface UninstallCommandOptions {
@@ -40,6 +43,8 @@ export interface InitResult {
   configPath: string;
   configCreated: boolean;
   updatedFiles: string[];
+  wiredAgents: SpecificInitAgent[];
+  fallbackAgentUsed?: SpecificInitAgent;
 }
 
 function readJsonOrEmpty(filePath: string): Record<string, unknown> {
@@ -222,8 +227,10 @@ function installCursorHooks(hooksPath: string): boolean {
   const registrations: Array<{ event: string; command: string }> = [
     { event: 'beforeShellExecution', command: 'hookguard check --adapter cursor' },
     { event: 'beforeReadFile', command: 'hookguard check --adapter cursor' },
+    { event: 'beforeMCPExecution', command: 'hookguard check --adapter cursor' },
     { event: 'afterShellExecution', command: 'hookguard log --adapter cursor' },
     { event: 'afterFileEdit', command: 'hookguard log --adapter cursor' },
+    { event: 'afterMCPExecution', command: 'hookguard log --adapter cursor' },
   ];
 
   let changed = false;
@@ -431,10 +438,81 @@ function installClineHooks(hooksPath: string): boolean {
   return false;
 }
 
+function detectInstalledAgents(
+  cwd: string,
+  home: string,
+  codexHome: string,
+  isGlobal: boolean,
+): SpecificInitAgent[] {
+  const candidates: Array<{
+    id: SpecificInitAgent;
+    projectDetected: () => boolean;
+    globalDetected: () => boolean;
+  }> = [
+    {
+      id: 'claude-code',
+      projectDetected: () => fs.existsSync(path.join(cwd, '.claude')),
+      globalDetected: () => fs.existsSync(path.join(home, '.claude')),
+    },
+    {
+      id: 'antigravity',
+      projectDetected: () => fs.existsSync(path.join(cwd, '.agents')),
+      globalDetected: () =>
+        fs.existsSync(path.join(home, '.gemini', 'antigravity')) ||
+        fs.existsSync(path.join(home, '.gemini', 'config')),
+    },
+    {
+      id: 'cursor',
+      projectDetected: () => fs.existsSync(path.join(cwd, '.cursor')),
+      globalDetected: () => fs.existsSync(path.join(home, '.cursor')),
+    },
+    {
+      id: 'codex',
+      projectDetected: () => fs.existsSync(path.join(cwd, '.codex')),
+      globalDetected: () => fs.existsSync(codexHome),
+    },
+    {
+      id: 'gemini-cli',
+      projectDetected: () => fs.existsSync(path.join(cwd, '.gemini')),
+      globalDetected: () => fs.existsSync(path.join(home, '.gemini', 'settings.json')),
+    },
+    {
+      id: 'opencode',
+      projectDetected: () => fs.existsSync(path.join(cwd, '.opencode')),
+      globalDetected: () => fs.existsSync(path.join(home, '.config', 'opencode')),
+    },
+    {
+      id: 'windsurf',
+      projectDetected: () => fs.existsSync(path.join(cwd, '.windsurf')),
+      globalDetected: () => fs.existsSync(path.join(home, '.codeium', 'windsurf')),
+    },
+    {
+      id: 'cline',
+      projectDetected: () => fs.existsSync(path.join(cwd, '.clinerules')),
+      globalDetected: () => fs.existsSync(path.join(home, '.cline')),
+    },
+  ];
+
+  const detected: SpecificInitAgent[] = [];
+  for (const candidate of candidates) {
+    const matched = isGlobal
+      ? candidate.globalDetected()
+      : candidate.projectDetected() || candidate.globalDetected();
+    if (matched) {
+      detected.push(candidate.id);
+    }
+  }
+
+  return detected;
+}
+
 export function initHookGuard(options: InitCommandOptions = {}): InitResult {
   const cwd = options.cwd ?? process.cwd();
   const home = options.homeDir ?? os.homedir();
   const agent = options.agent ?? 'all';
+  const codexHome = options.homeDir
+    ? path.join(home, '.codex')
+    : process.env.CODEX_HOME || path.join(home, '.codex');
   const updatedFiles: string[] = [];
 
   const configDir = options.global
@@ -450,7 +528,24 @@ export function initHookGuard(options: InitCommandOptions = {}): InitResult {
     updatedFiles.push(configPath);
   }
 
-  if (agent === 'all' || agent === 'claude-code') {
+  let targetAgents: SpecificInitAgent[];
+  let fallbackAgentUsed: SpecificInitAgent | undefined;
+
+  if (agent === 'all') {
+    const detected = detectInstalledAgents(cwd, home, codexHome, Boolean(options.global));
+    if (detected.length > 0) {
+      targetAgents = detected;
+    } else {
+      targetAgents = ['claude-code'];
+      fallbackAgentUsed = 'claude-code';
+    }
+  } else {
+    targetAgents = [agent];
+  }
+
+  const targetSet = new Set<SpecificInitAgent>(targetAgents);
+
+  if (targetSet.has('claude-code')) {
     const claudePath = options.global
       ? path.join(home, '.claude', 'settings.json')
       : path.join(cwd, '.claude', 'settings.json');
@@ -459,7 +554,7 @@ export function initHookGuard(options: InitCommandOptions = {}): InitResult {
     }
   }
 
-  if (agent === 'all' || agent === 'antigravity') {
+  if (targetSet.has('antigravity')) {
     const agyPath = options.global
       ? path.join(home, '.gemini', 'config', 'hooks.json')
       : path.join(cwd, '.agents', 'hooks.json');
@@ -468,7 +563,7 @@ export function initHookGuard(options: InitCommandOptions = {}): InitResult {
     }
   }
 
-  if (agent === 'all' || agent === 'cursor') {
+  if (targetSet.has('cursor')) {
     const cursorPath = options.global
       ? path.join(home, '.cursor', 'hooks.json')
       : path.join(cwd, '.cursor', 'hooks.json');
@@ -477,10 +572,7 @@ export function initHookGuard(options: InitCommandOptions = {}): InitResult {
     }
   }
 
-  if (agent === 'all' || agent === 'codex') {
-    const codexHome = options.homeDir
-      ? path.join(home, '.codex')
-      : process.env.CODEX_HOME || path.join(home, '.codex');
+  if (targetSet.has('codex')) {
     const codexPath = options.global
       ? path.join(codexHome, 'hooks.json')
       : path.join(cwd, '.codex', 'hooks.json');
@@ -489,46 +581,49 @@ export function initHookGuard(options: InitCommandOptions = {}): InitResult {
     }
   }
 
-  const geminiPath = options.global
-    ? path.join(home, '.gemini', 'settings.json')
-    : path.join(cwd, '.gemini', 'settings.json');
-  if (
-    agent === 'gemini-cli' ||
-    (agent === 'all' && (fs.existsSync(geminiPath) || (options.global && fs.existsSync(path.join(home, '.gemini')))))
-  ) {
+  if (targetSet.has('gemini-cli')) {
+    const geminiPath = options.global
+      ? path.join(home, '.gemini', 'settings.json')
+      : path.join(cwd, '.gemini', 'settings.json');
     if (installGeminiCliHooks(geminiPath)) {
       updatedFiles.push(geminiPath);
     }
   }
 
-  const opencodePath = options.global
-    ? path.join(home, '.config', 'opencode', 'hooks.json')
-    : path.join(cwd, '.opencode', 'hooks.json');
-  if (agent === 'opencode' || (agent === 'all' && fs.existsSync(path.dirname(opencodePath)))) {
+  if (targetSet.has('opencode')) {
+    const opencodePath = options.global
+      ? path.join(home, '.config', 'opencode', 'hooks.json')
+      : path.join(cwd, '.opencode', 'hooks.json');
     if (installOpencodeHooks(opencodePath)) {
       updatedFiles.push(opencodePath);
     }
   }
 
-  const windsurfPath = options.global
-    ? path.join(home, '.codeium', 'windsurf', 'hooks.json')
-    : path.join(cwd, '.windsurf', 'hooks.json');
-  if (agent === 'windsurf' || (agent === 'all' && fs.existsSync(path.dirname(windsurfPath)))) {
+  if (targetSet.has('windsurf')) {
+    const windsurfPath = options.global
+      ? path.join(home, '.codeium', 'windsurf', 'hooks.json')
+      : path.join(cwd, '.windsurf', 'hooks.json');
     if (installWindsurfHooks(windsurfPath)) {
       updatedFiles.push(windsurfPath);
     }
   }
 
-  const clinePath = options.global
-    ? path.join(home, '.cline', 'hooks.json')
-    : path.join(cwd, '.clinerules', 'hooks', 'hooks.json');
-  if (agent === 'cline' || (agent === 'all' && fs.existsSync(path.dirname(clinePath)))) {
+  if (targetSet.has('cline')) {
+    const clinePath = options.global
+      ? path.join(home, '.cline', 'hooks.json')
+      : path.join(cwd, '.clinerules', 'hooks', 'hooks.json');
     if (installClineHooks(clinePath)) {
       updatedFiles.push(clinePath);
     }
   }
 
-  return { configPath, configCreated, updatedFiles };
+  return {
+    configPath,
+    configCreated,
+    updatedFiles,
+    wiredAgents: targetAgents,
+    fallbackAgentUsed,
+  };
 }
 
 function stripHookGuardEntries(list: unknown): { next: unknown[]; removed: boolean } {
@@ -668,6 +763,7 @@ export async function runUninstallCommand(options: UninstallCommandOptions = {})
 
 export async function runInitCommand(options: InitCommandOptions = {}): Promise<void> {
   const result = initHookGuard(options);
+  const hookguardBin = findBinaryInPath('hookguard', options.pathEnv);
 
   process.stdout.write('HookGuard initialized successfully.\n\n');
   if (result.configCreated) {
@@ -682,9 +778,33 @@ export async function runInitCommand(options: InitCommandOptions = {}): Promise<
     }
   }
 
+  if (result.fallbackAgentUsed) {
+    process.stdout.write(
+      `\n  ! No existing agent directories detected; wired ${result.fallbackAgentUsed} by default.\n` +
+        '    To wire another agent explicitly, run:\n' +
+        '      hookguard init --agent <claude-code|antigravity|cursor|codex|gemini-cli|opencode|windsurf|cline>\n',
+    );
+  }
+
+  if (!hookguardBin) {
+    process.stdout.write(
+      '\n[WARN] "hookguard" was NOT found on your PATH!\n' +
+        '       Agent lifecycle hooks invoke "hookguard" directly from PATH (running via npx alone will fail at hook time).\n' +
+        '       Install globally and verify before starting an agent session:\n' +
+        '         npm install -g hookguard-cli\n' +
+        '         hookguard doctor\n',
+    );
+  }
+
   process.stdout.write('\nNext steps:\n');
   process.stdout.write('  1. Review rules and budget limits in hookguard.yaml\n');
   process.stdout.write('  2. Start a new agent session so the agent reloads its hooks config\n');
-  process.stdout.write('  3. For Codex CLI: ensure "[features]\\nhooks = true" is enabled in ~/.codex/config.toml and trust this project\n');
-  process.stdout.write('  4. Run "hookguard status" or "hookguard ui" to inspect live activity\n');
+  if (result.wiredAgents.includes('codex')) {
+    process.stdout.write(
+      '  3. For Codex CLI: ensure "[features]\\nhooks = true" is enabled in ~/.codex/config.toml and trust this project\n',
+    );
+    process.stdout.write('  4. Run "hookguard status" or "hookguard ui" to inspect live activity\n');
+  } else {
+    process.stdout.write('  3. Run "hookguard status" or "hookguard ui" to inspect live activity\n');
+  }
 }

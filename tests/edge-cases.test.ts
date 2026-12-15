@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { NormalizedHookEvent } from '../src/adapters/types.js';
 import { getDefaultConfig, RECOMMENDED_RULES } from '../src/config/defaults.js';
-import { parseConfigYaml } from '../src/config/loader.js';
+import { parseConfigYaml } from '../src/config/yaml-parser.js';
 import { LoopDetectionSchema } from '../src/config/schema.js';
 import { evaluateHookEvent } from '../src/engine/evaluator.js';
 import {

@@ -4,12 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { NormalizedHookEvent } from '../src/adapters/types.js';
-import { loadConfig, parseConfigYaml } from '../src/config/loader.js';
+import { loadConfig } from '../src/config/loader.js';
 import {
   ContextAdvisorSchema,
   OutputScannerSchema,
   SecretDlpSchema,
 } from '../src/config/schema.js';
+import { parseConfigYaml } from '../src/config/yaml-parser.js';
 import { evaluateContextAdvisor } from '../src/engine/context-advisor.js';
 import { evaluateHookEvent } from '../src/engine/evaluator.js';
 import { evaluatePostToolOutput } from '../src/engine/output-scanner.js';
@@ -296,7 +297,7 @@ describe('HookGuard v0.5.1 Hardening, PostToolUse Warnings & Telemetry Fixes', (
     db2.close();
   });
 
-  it('7. caches parsed YAML config to JSON and auto-invalidates on primary or extended file changes or corruption', () => {
+  it('7. caches parsed YAML config to JSON and auto-invalidates on primary or extended file changes or corruption', async () => {
     const dir = makeTempDir();
     const homeDir = path.join(dir, 'home');
     fs.mkdirSync(homeDir, { recursive: true });
@@ -329,13 +330,13 @@ describe('HookGuard v0.5.1 Hardening, PostToolUse Warnings & Telemetry Fixes', (
       expect(fs.existsSync(cachePath)).toBe(false);
 
       // 1. Cold load populates cache
-      const first = loadConfig(dir, childFile);
+      const first = await loadConfig(dir, childFile);
       expect(first.config.mode).toBe('enforce');
       expect(first.config.budget.session_limit_usd).toBe(25);
       expect(fs.existsSync(cachePath)).toBe(true);
 
       // 2. Warm load hits cache (even if we verify exact parsed output)
-      const second = loadConfig(dir, childFile);
+      const second = await loadConfig(dir, childFile);
       expect(second.config).toEqual(first.config);
 
       // 3. Modifying primary config invalidates cache automatically
@@ -348,7 +349,7 @@ describe('HookGuard v0.5.1 Hardening, PostToolUse Warnings & Telemetry Fixes', (
         ].join('\n'),
         'utf8',
       );
-      const third = loadConfig(dir, childFile);
+      const third = await loadConfig(dir, childFile);
       expect(third.config.mode).toBe('audit');
       expect(third.config.budget.session_limit_usd).toBe(25);
 
@@ -362,12 +363,12 @@ describe('HookGuard v0.5.1 Hardening, PostToolUse Warnings & Telemetry Fixes', (
         ].join('\n'),
         'utf8',
       );
-      const fourth = loadConfig(dir, childFile);
+      const fourth = await loadConfig(dir, childFile);
       expect(fourth.config.budget.session_limit_usd).toBe(99.5);
 
       // 5. Corrupt cache file fails open cleanly and regenerates
       fs.writeFileSync(cachePath, '{not valid json', 'utf8');
-      const fifth = loadConfig(dir, childFile);
+      const fifth = await loadConfig(dir, childFile);
       expect(fifth.config.budget.session_limit_usd).toBe(99.5);
       expect(() => JSON.parse(fs.readFileSync(cachePath, 'utf8'))).not.toThrow();
     } finally {

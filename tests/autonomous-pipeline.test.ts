@@ -6,14 +6,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { NormalizedHookEvent } from '../src/adapters/types.js';
 import { getDefaultConfig, resolveEffectiveRules } from '../src/config/defaults.js';
-import { parseConfigYaml } from '../src/config/loader.js';
+import { parseConfigYaml } from '../src/config/yaml-parser.js';
 import {
   BloatDetectionSchema,
   BudgetSchema,
   ConcurrencyGuardSchema,
   HookGuardConfigSchema,
 } from '../src/config/schema.js';
-import { evaluateBloatDetection } from '../src/engine/bloat-detector.js';
 import { estimateEventCost, evaluateBudget, evaluateTurnBudget } from '../src/engine/budget.js';
 import { evaluateConcurrencyGuard } from '../src/engine/concurrency.js';
 import { evaluateHookEvent } from '../src/engine/evaluator.js';
@@ -85,7 +84,6 @@ describe('Autonomous Preset Rules & Backward Compatibility', () => {
 
     const blockedWrites = [
       'C:\\repo\\tests\\__snapshots__\\admin.png',
-      '/repo/vrt-ref/dashboard.png',
       '/repo/src/Button.test.tsx.snap',
     ];
 
@@ -97,6 +95,18 @@ describe('Autonomous Preset Rules & Backward Compatibility', () => {
       );
       expect(res.decision, `Expected autonomous preset to block write: ${filePath}`).toBe('block');
     }
+
+    // Creator-specific vrt-ref paths are no longer arbitrarily blocked
+    const nonSnapshotPng = evaluateHookEvent(
+      makeEvent({
+        toolName: 'write_file',
+        actionType: 'file_write',
+        target: '/repo/vrt-ref/dashboard.png',
+      }),
+      config,
+      { recentEvents: [], sessionSpentUsd: 0, sessionAlreadyWarned: false },
+    );
+    expect(nonSnapshotPng.decision).toBe('allow');
   });
 
   it('allows safe git/file operations and keeps default recommended preset backward compatible', () => {
@@ -199,6 +209,7 @@ describe('Turn Count Budget, Cache-Aware Cost & Safe Pause Guidance', () => {
     expect(exceeded.decision).toBe('block');
     expect(exceeded.alert?.type).toBe('turn_limit_exceeded');
     expect(exceeded.reason).toContain('Safe Pause');
+    expect(exceeded.reason).not.toContain('HANDOFF.md');
 
     const noGuidanceCfg = BudgetSchema.parse({
       session_limit_usd: 1.0,
@@ -209,105 +220,40 @@ describe('Turn Count Budget, Cache-Aware Cost & Safe Pause Guidance', () => {
   });
 });
 
-describe('Anti-Bloat / Bureaucracy Detector Edge Cases', () => {
-  it('flags oversized HANDOFF.md writes while allowing concise handoffs', () => {
-    const cfg = BloatDetectionSchema.parse({
+describe('Backward Compatibility for Legacy bloat_detection & concurrency_guard YAML Sections', () => {
+  it('accepts legacy bloat_detection and concurrency_guard sections in hookguard.yaml without runtime HANDOFF bloat alerts', () => {
+    const parsedBloat = BloatDetectionSchema.parse({
       enabled: true,
       max_handoff_bytes: 1024,
       action: 'block',
     });
+    expect(parsedBloat.enabled).toBe(true);
 
-    const smallWrite = evaluateBloatDetection(
-      makeEvent({
-        toolName: 'write_file',
-        actionType: 'file_write',
-        target: 'C:\\repo\\HANDOFF.md',
-        rawInputChars: 600,
-      }),
-      [],
-      cfg,
-    );
-    expect(smallWrite.triggered).toBe(false);
+    const parsedFull = parseConfigYaml(`
+version: 1
+bloat_detection:
+  enabled: true
+  max_handoff_bytes: 1024
+  action: block
+concurrency_guard:
+  enabled: false
+`);
+    expect(parsedFull.bloat_detection.enabled).toBe(true);
+    expect(parsedFull.concurrency_guard.patterns).not.toContain('\\bvrt\\b');
 
-    const hugeWrite = evaluateBloatDetection(
+    // Oversized HANDOFF.md writes are never blocked or flagged now that runtime bloat_detection is pruned
+    const evalRes = evaluateHookEvent(
       makeEvent({
         toolName: 'write_file',
         actionType: 'file_write',
         target: 'C:\\repo\\HANDOFF.md',
         rawInputChars: 25_000,
       }),
-      [],
-      cfg,
+      parsedFull,
+      { recentEvents: [], sessionSpentUsd: 0, sessionAlreadyWarned: false },
     );
-    expect(hugeWrite.triggered).toBe(true);
-    expect(hugeWrite.decision).toBe('block');
-    expect(hugeWrite.alert?.ruleId).toBe('bloat-handoff-size');
-  });
-
-  it('detects consecutive doc/receipt churn and resets when code is edited or window expires', () => {
-    const cfg = BloatDetectionSchema.parse({
-      enabled: true,
-      max_doc_writes_without_code: 3,
-      doc_window_seconds: 120,
-      action: 'warn',
-    });
-    const now = 1_700_000_000_000;
-
-    const docHistory: HistoricalToolEvent[] = [
-      { actionType: 'file_write', target: '/repo/receipt-3.json', normalizedHash: 'a', isError: false, createdAt: now - 5_000 },
-      { actionType: 'file_write', target: '/repo/POLICY.md', normalizedHash: 'b', isError: false, createdAt: now - 10_000 },
-      { actionType: 'file_write', target: '/repo/notes.md', normalizedHash: 'c', isError: false, createdAt: now - 15_000 },
-    ];
-
-    const churn = evaluateBloatDetection(
-      makeEvent({
-        toolName: 'write_file',
-        actionType: 'file_write',
-        target: '/repo/receipt-4.json',
-        timestamp: now,
-      }),
-      docHistory,
-      cfg,
-    );
-    expect(churn.triggered).toBe(true);
-    expect(churn.decision).toBe('warn');
-    expect(churn.alert?.ruleId).toBe('bloat-doc-churn');
-
-    // Editing a real source file resets the streak
-    const withCodeEdit: HistoricalToolEvent[] = [
-      docHistory[0],
-      { actionType: 'file_write', target: '/repo/src/index.ts', normalizedHash: 'd', isError: false, createdAt: now - 8_000 },
-      docHistory[1],
-      docHistory[2],
-    ];
-    const resetRes = evaluateBloatDetection(
-      makeEvent({
-        toolName: 'write_file',
-        actionType: 'file_write',
-        target: '/repo/receipt-4.json',
-        timestamp: now,
-      }),
-      withCodeEdit,
-      cfg,
-    );
-    expect(resetRes.triggered).toBe(false);
-
-    // Expired doc writes outside window do not trigger
-    const expiredHistory: HistoricalToolEvent[] = docHistory.map((h) => ({
-      ...h,
-      createdAt: now - 200_000,
-    }));
-    const expiredRes = evaluateBloatDetection(
-      makeEvent({
-        toolName: 'write_file',
-        actionType: 'file_write',
-        target: '/repo/receipt-4.json',
-        timestamp: now,
-      }),
-      expiredHistory,
-      cfg,
-    );
-    expect(expiredRes.triggered).toBe(false);
+    expect(evalRes.decision).toBe('allow');
+    expect(evalRes.alerts).toHaveLength(0);
   });
 });
 

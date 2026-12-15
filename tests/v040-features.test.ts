@@ -90,7 +90,16 @@ describe('1. Token Spike & Progress-Aware Behavioral Misuse Detector', () => {
     expect(postRes.alerts[0]?.type).toBe('token_spike');
   });
 
-  it('blocks zero-progress token burn while NEVER penalizing heavy productive coders', () => {
+  it('defaults misuse_action to warn while blocking zero-progress token burn when misuse_action is block (NEVER penalizing productive coders)', () => {
+    expect(TokenMisuseSchema.parse({}).misuse_action).toBe('warn');
+
+    const defaultWarnConfig = HookGuardConfigSchema.parse({
+      token_misuse: {
+        enabled: true,
+        zero_progress_call_threshold: 5,
+        zero_progress_token_threshold: 50_000,
+      },
+    });
     const config = HookGuardConfigSchema.parse({
       token_misuse: {
         enabled: true,
@@ -107,6 +116,16 @@ describe('1. Token Spike & Progress-Aware Behavioral Misuse Detector', () => {
       { actionType: 'shell', target: 'ls -la', normalizedHash: 'h4', isError: false, createdAt: 1002 },
       { actionType: 'file_read', target: 'src/b.ts', normalizedHash: 'h5', isError: false, createdAt: 1001 },
     ];
+
+    // Default behavior warns rather than hard-blocking read-heavy investigation sessions
+    const warnedSpin = evaluateHookEvent(makeEvent({ target: 'pwd' }), defaultWarnConfig, {
+      recentEvents: spinningHistory,
+      sessionSpentUsd: 0.2,
+      sessionAlreadyWarned: false,
+      sessionTotalTokens: 60_000,
+    });
+    expect(warnedSpin.decision).toBe('warn');
+    expect(warnedSpin.matchedRuleId).toBe('token-zero-progress-burn');
 
     // 5 non-code calls + 60k tokens with zero source-code edits => BLOCKED
     const blockedSpin = evaluateHookEvent(makeEvent({ target: 'pwd' }), config, {
@@ -272,7 +291,7 @@ describe('1. Token Spike & Progress-Aware Behavioral Misuse Detector', () => {
 });
 
 describe('2. Team Policy Inheritance (extends:)', () => {
-  it('merges multi-level extended configs, overrides rules by ID, and detects circular/missing extends', () => {
+  it('merges multi-level extended configs, overrides rules by ID, and detects circular/missing extends', async () => {
     const dir = makeTempDir();
     const orgBase = path.join(dir, 'org-base.yaml');
     const teamBase = path.join(dir, 'team-base.yaml');
@@ -332,7 +351,7 @@ rules:
       'utf8',
     );
 
-    const { config } = loadConfig(dir);
+    const { config } = await loadConfig(dir);
     expect(config.presets).toEqual(['recommended', 'autonomous', 'database-safe']);
     expect(config.budget.session_limit_usd).toBe(10.0);
     expect(config.budget.warn_at_percent).toBe(75);
@@ -345,15 +364,15 @@ rules:
     const cycB = path.join(dir, 'cyc-b.yaml');
     fs.writeFileSync(cycA, 'version: 1\nextends: ./cyc-b.yaml\n', 'utf8');
     fs.writeFileSync(cycB, 'version: 1\nextends: ./cyc-a.yaml\n', 'utf8');
-    expect(() => loadConfig(dir, cycA)).toThrow(/Circular config extends detected/);
+    await expect(loadConfig(dir, cycA)).rejects.toThrow(/Circular config extends detected/);
 
     // Missing file detection
     const missingCfg = path.join(dir, 'missing-ext.yaml');
     fs.writeFileSync(missingCfg, 'version: 1\nextends: ./does-not-exist.yaml\n', 'utf8');
-    expect(() => loadConfig(dir, missingCfg)).toThrow(/Extended config file not found/);
+    await expect(loadConfig(dir, missingCfg)).rejects.toThrow(/Extended config file not found/);
   });
 
-  it('prevents overriding locked: true base rules in validation AND keeps them fail-closed in hookguard check', () => {
+  it('prevents overriding locked: true base rules in validation AND keeps them fail-closed in hookguard check', async () => {
     const dir = makeTempDir();
     const dbPath = path.join(dir, 'locked.db');
     const strictBase = path.join(dir, 'strict-team.yaml');
@@ -397,7 +416,7 @@ rules:
 `,
       'utf8',
     );
-    const allowedOverride = loadConfig(dir, childOverride);
+    const allowedOverride = await loadConfig(dir, childOverride);
     expect(allowedOverride.config.rules.find((r) => r.id === 'flexible-dev-guard')?.enabled).toBe(
       false,
     );
@@ -418,7 +437,7 @@ rules:
 `,
       'utf8',
     );
-    expect(() => loadConfig(dir, childOverride)).toThrow(
+    await expect(loadConfig(dir, childOverride)).rejects.toThrow(
       /Cannot override locked rule "strict-prod-guard"/,
     );
 
@@ -517,7 +536,7 @@ describe('3. Allow-Once Leases (SQLite Expiry + CLI E2E + Dashboard API)', () =>
     try {
       const postRes = await fetch(`${base}/api/allow-once`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-HookGuard-Request': '1' },
         body: JSON.stringify({ actionType: 'shell', target: 'rm -rf ./build', ttlSeconds: 300 }),
       });
       expect(postRes.status).toBe(200);

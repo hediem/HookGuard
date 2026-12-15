@@ -1,4 +1,4 @@
-import { HookGuardConfigSchema, type HookGuardConfig, type RuleConfig } from './schema.js';
+import type { HookGuardConfig, RuleConfig } from './schema.js';
 
 export const RECOMMENDED_RULES: RuleConfig[] = [
   {
@@ -12,6 +12,51 @@ export const RECOMMENDED_RULES: RuleConfig[] = [
     },
     action: 'allow',
     message: 'Allowed access to non-sensitive .env template file.',
+  },
+  {
+    id: 'block-hookguard-cli-self-tamper',
+    description:
+      'Prevent AI agents from disabling hooks, extending budgets, or granting self-exceptions via the HookGuard CLI',
+    enabled: true,
+    target: 'command',
+    match: {
+      regex:
+        '(?:^|[;&|\\r\\n]+\\s*|\\$\\(\\s*|`\\s*|\\b(?:sh|bash|zsh|dash|ksh)\\s+-[a-zA-Z]*c\\s+[\'"]?|\\bcmd(?:\\.exe)?\\s+/c\\s+[\'"]?|\\b(?:pwsh|powershell)(?:\\.exe)?\\s+(?:-[a-zA-Z]+\\s+)*-(?:Command|c)\\s+[\'"]?)(?:(?:sudo|env(?:\\s+[A-Za-z_][A-Za-z0-9_]*=[^\\s;|&]+)*|npx(?:\\s+(?:-y|--yes|-q|--quiet|(?:-p|--package)(?:=|\\s+)[^\\s;|&]+))*|pnpx|bunx|pnpm\\s+(?:dlx|exec)|yarn\\s+dlx|npm\\s+exec(?:\\s+--)?|(?:node|bun|tsx|deno)(?:\\.exe)?(?:\\s+(?:run\\b|--?[A-Za-z0-9_=-]+))*)\\s+)*[\'"]?(?:[^\\s;|&\'"]*[/\\\\])?(?:hookguard(?:-cli)?(?:\\.(?:cmd|exe|ps1|bat|js|mjs))?(?:@[^\\s;|&\'"]+)?|dist[/\\\\]cli\\.m?js|src[/\\\\]cli\\.ts)[\'"]?(?:\\s+(?:--(?:adapter|agent|config|cmd|file|mcp|args|action|ttl|calls|budget|days|session|port|host|limit)(?:=(?:"[^"]*"|\'[^\']*\'|[^\\s;|&\'"]+)|\\s+(?:"[^"]*"|\'[^\']*\'|[^\\s;|&\'"]+))|--[a-zA-Z0-9-]+(?:=(?:"[^"]*"|\'[^\']*\'|[^\\s;|&\'"]+))?|-[a-zA-Z]+))*\\s+(?:uninstall|init|allow-once|session|prune|ui)\\b',
+      case_sensitive: false,
+    },
+    action: 'block',
+    message:
+      'Blocked mutating HookGuard operator command. Ask the human user to run this command in their terminal or via hookguard ui.',
+  },
+  {
+    id: 'block-hookguard-tamper-command',
+    description:
+      'Prevent shell commands, inline interpreters, or sqlite3 from deleting or modifying HookGuard config, DB, and hook files',
+    enabled: true,
+    target: 'command',
+    match: {
+      regex:
+        '(?:(?:\\b(?:rm|rmdir|unlink|mv|cp|dd|install|truncate|chmod|chown|tee|Remove-Item|ri|del|erase|Move-Item|mi|Copy-Item|cpi|ren|Rename-Item|Set-Content|sc|Add-Content|ac|Out-File|Clear-Content|clc)\\b|\\bsed\\s+[^;&|]*-i\\b|(?:>>?|1>|2>)\\s*)[^;&|\\r\\n]*(?:hookguard\\.ya?ml|(?<![A-Za-z0-9_-])\\.hookguard(?![A-Za-z0-9_-])|\\.config-cache\\.json|\\.agents[/\\\\]hooks\\.json|\\.gemini[/\\\\](?:config[/\\\\]hooks|settings)\\.json|\\.claude[/\\\\]settings(?:\\.local)?\\.json|\\.cursor[/\\\\]hooks\\.json|\\.codex[/\\\\]hooks\\.json|\\.?opencode[/\\\\]hooks\\.json|\\.?windsurf[/\\\\]hooks\\.json|\\.clinerules[/\\\\]hooks[/\\\\]hooks\\.json|\\.cline[/\\\\]hooks\\.json))|(?:\\bsqlite3?(?:\\.exe)?\\b[\\s\\S]*(?:hookguard\\.ya?ml|(?<![A-Za-z0-9_-])\\.hookguard(?![A-Za-z0-9_-])|data\\.db|allow_once_grants))|(?:\\b(?:python3?|py|node|bun|tsx|deno|ruby|perl|php|pwsh|powershell)(?:\\.exe)?\\b(?:\\s+[^\\r\\n]*?(?:-[a-zA-Z]*[ecpri]\\b|--eval\\b|--print\\b|-Command\\b|-EncodedCommand\\b|\\beval\\b|-m\\s+sqlite3\\b)|[^\\r\\n]*<<)[\\s\\S]*(?:hookguard\\.ya?ml|(?<![A-Za-z0-9_-])\\.hookguard(?![A-Za-z0-9_-])|\\.config-cache\\.json|allow_once_grants|\\.agents[/\\\\]hooks\\.json|\\.gemini[/\\\\](?:config[/\\\\]hooks|settings)\\.json|\\.claude[/\\\\]settings(?:\\.local)?\\.json|\\.cursor[/\\\\]hooks\\.json|\\.codex[/\\\\]hooks\\.json|\\.?opencode[/\\\\]hooks\\.json|\\.?windsurf[/\\\\]hooks\\.json|\\.clinerules[/\\\\]hooks[/\\\\]hooks\\.json|\\.cline[/\\\\]hooks\\.json))|(?:(?:hookguard\\.ya?ml|(?<![A-Za-z0-9_-])\\.hookguard(?![A-Za-z0-9_-])|\\.config-cache\\.json|allow_once_grants|\\.agents[/\\\\]hooks\\.json|\\.gemini[/\\\\](?:config[/\\\\]hooks|settings)\\.json|\\.claude[/\\\\]settings(?:\\.local)?\\.json|\\.cursor[/\\\\]hooks\\.json|\\.codex[/\\\\]hooks\\.json|\\.?opencode[/\\\\]hooks\\.json|\\.?windsurf[/\\\\]hooks\\.json|\\.clinerules[/\\\\]hooks[/\\\\]hooks\\.json|\\.cline[/\\\\]hooks\\.json)[\\s\\S]*\\|\\s*(?:python3?|py|node|bun|tsx|deno|ruby|perl|php|pwsh|powershell|sqlite3?)\\b)',
+      case_sensitive: false,
+    },
+    action: 'block',
+    message:
+      'Shell command or inline script attempting to tamper with HookGuard config, database, or hook files was blocked.',
+  },
+  {
+    id: 'block-hookguard-dashboard-api',
+    description:
+      'Prevent AI agents from invoking the local HookGuard dashboard HTTP API to weaken policies or grant self-exceptions',
+    enabled: true,
+    target: 'command',
+    match: {
+      regex:
+        '^(?=[\\s\\S]*(?:\\b(?:curl|wget|Invoke-RestMethod|Invoke-WebRequest|irm|iwr|nc|ncat|netcat|node|bun|deno|tsx|python3?|py|pwsh|powershell|ruby|perl|php)(?:\\.exe)?\\b|\\bfetch\\s*\\())[\\s\\S]*(?:(?:127\\.0\\.0\\.1|localhost|\\[::1\\]|::1|0\\.0\\.0\\.0)(?::|\\s+)4317\\b|\\bport\\s*[:=]\\s*[\'"]?4317\\b|\\bconnect\\s*\\(\\s*(?:\\(\\s*[\'"][^\'"]*[\'"]\\s*,\\s*)?4317\\b|\\bx-hookguard-request\\b|/api/(?:allow-once|rules/from-event|config/patch)\\b)',
+      case_sensitive: false,
+    },
+    action: 'block',
+    message:
+      'Blocked shell/HTTP access to the local HookGuard dashboard API. Policy mutations must be performed by the human user.',
   },
   {
     id: 'block-rm-rf',
@@ -32,7 +77,8 @@ export const RECOMMENDED_RULES: RuleConfig[] = [
     enabled: true,
     target: 'command',
     match: {
-      regex: '\\bgit\\s+push\\b.*(--force|-f\\b|--force-with-lease)',
+      regex:
+        '(?:^|[;&|\\r\\n]+\\s*|\\$\\(\\s*|`\\s*|\\b(?:sudo|env(?:\\s+[A-Za-z_][A-Za-z0-9_]*=[^\\s;|&]+)*)\\s+|\\b(?:sh|bash|zsh|dash|ksh)\\s+-[a-zA-Z]*c\\s+[\'"]?|\\bcmd(?:\\.exe)?\\s+/c\\s+[\'"]?|\\b(?:pwsh|powershell)(?:\\.exe)?\\s+(?:-[a-zA-Z]+\\s+)*-(?:Command|c)\\s+[\'"]?)git\\s+push\\b[^;&|\\r\\n]*(--force|-f\\b|--force-with-lease)',
       case_sensitive: false,
     },
     action: 'block',
@@ -44,7 +90,8 @@ export const RECOMMENDED_RULES: RuleConfig[] = [
     enabled: true,
     target: 'command',
     match: {
-      regex: '\\bgit\\s+reset\\s+--hard\\b',
+      regex:
+        '(?:^|[;&|\\r\\n]+\\s*|\\$\\(\\s*|`\\s*|\\b(?:sudo|env(?:\\s+[A-Za-z_][A-Za-z0-9_]*=[^\\s;|&]+)*)\\s+|\\b(?:sh|bash|zsh|dash|ksh)\\s+-[a-zA-Z]*c\\s+[\'"]?|\\bcmd(?:\\.exe)?\\s+/c\\s+[\'"]?|\\b(?:pwsh|powershell)(?:\\.exe)?\\s+(?:-[a-zA-Z]+\\s+)*-(?:Command|c)\\s+[\'"]?)git\\s+reset\\s+--hard\\b',
       case_sensitive: false,
     },
     action: 'block',
@@ -102,6 +149,7 @@ export const RECOMMENDED_RULES: RuleConfig[] = [
         '**/.gemini/config/hooks.json',
         '**/.gemini/settings.json',
         '**/.claude/settings.json',
+        '**/.claude/settings.local.json',
         '**/.cursor/hooks.json',
         '**/.codex/hooks.json',
         '**/.opencode/hooks.json',
@@ -116,19 +164,6 @@ export const RECOMMENDED_RULES: RuleConfig[] = [
     },
     action: 'block',
     message: 'Modifying HookGuard config or agent hook registration files is blocked.',
-  },
-  {
-    id: 'block-hookguard-tamper-command',
-    description: 'Prevent shell commands from deleting or modifying HookGuard config and hook files',
-    enabled: true,
-    target: 'command',
-    match: {
-      regex:
-        '(?:\\b(?:rm|rmdir|unlink|mv|cp|truncate|chmod|chown|tee|Remove-Item|ri|del|erase|Move-Item|mi|ren|Rename-Item|Set-Content|sc|Add-Content|ac|Out-File|Clear-Content|clc)\\b|\\bsed\\s+[^;&|]*-i\\b|(?:>>?|1>|2>)\\s*)[^;&|\\r\\n]*(?:hookguard\\.ya?ml|\\.agents[/\\\\]hooks\\.json|\\.gemini[/\\\\]config[/\\\\]hooks\\.json|\\.gemini[/\\\\]settings\\.json|\\.claude[/\\\\]settings\\.json|\\.cursor[/\\\\]hooks\\.json|\\.codex[/\\\\]hooks\\.json|\\.opencode[/\\\\]hooks\\.json|\\.windsurf[/\\\\]hooks\\.json|\\.clinerules[/\\\\]hooks[/\\\\]hooks\\.json|\\.cline[/\\\\]hooks\\.json|(?:~|/|\\\\)\\.hookguard[/\\\\])',
-      case_sensitive: false,
-    },
-    action: 'block',
-    message: 'Shell command attempting to tamper with HookGuard config or hook files was blocked.',
   },
   {
     id: 'block-obfuscated-secret-read',
@@ -259,16 +294,17 @@ export const AUTONOMOUS_RULES: RuleConfig[] = [
     message: 'Autonomous preset blocked WIP discard command. Commit changes cleanly instead of discarding.',
   },
   {
-    id: 'autonomous-protect-vrt-refs',
-    description: 'Protect VRT reference screenshots and snapshots from modification',
+    id: 'autonomous-protect-snapshots',
+    description: 'Protect test snapshot reference files from modification',
     enabled: true,
     target: 'file_write',
     match: {
-      glob: ['**/__snapshots__/**', '**/vrt-ref/**', '**/vrt-reference/**', '**/*.snap'],
+      glob: ['**/__snapshots__/**', '**/*.snap'],
       case_sensitive: false,
     },
     action: 'block',
-    message: 'Autonomous preset blocked modifying visual/snapshot reference files. Fix the UI instead of altering references.',
+    message:
+      'Autonomous preset blocked modifying test snapshot reference files. Fix the underlying code instead of overwriting snapshots.',
   },
   {
     id: 'autonomous-block-docker-prune',
@@ -426,8 +462,114 @@ export const MCP_SAFE_RULES: RuleConfig[] = [
   },
 ];
 
+const DEFAULT_CONFIG_OBJECT: HookGuardConfig = {
+  version: 1,
+  mode: 'enforce',
+  presets: ['recommended'],
+  rules: [],
+  loop_detection: {
+    enabled: true,
+    max_repeated_failures: 3,
+    max_same_command: 5,
+    command_window_seconds: 180,
+    file_thrash_threshold: 10,
+    file_thrash_window_seconds: 120,
+    file_thrash_action: 'warn',
+    action: 'block',
+  },
+  budget: {
+    enabled: true,
+    session_limit_usd: 5.0,
+    warn_at_percent: 80,
+    block_at_percent: 100,
+    on_exceed: 'block',
+    warn_calls_at_percent: 80,
+    safe_pause_guidance: true,
+    exact_usage_ingestion: true,
+    estimation: {
+      chars_per_token: 4,
+      base_step_input_tokens: 1500,
+      default_input_cost_per_1m: 3.0,
+      default_output_cost_per_1m: 15.0,
+      cached_input_cost_per_1m: 0.3,
+      cached_context_growth_per_call: 0,
+    },
+  },
+  concurrency_guard: {
+    enabled: false,
+    max_concurrent: 1,
+    stale_after_seconds: 600,
+    patterns: [
+      '\\b(next|vite|nuxt|turbo)\\s+build\\b',
+      '\\b(pnpm|npm|yarn)\\s+(run\\s+)?build\\b',
+      '\\bplaywright\\s+test\\b',
+      '\\bdocker\\s+(compose\\s+)?(build|up|run)\\b',
+    ],
+    action: 'block',
+  },
+  bloat_detection: {
+    enabled: false,
+    max_handoff_bytes: 4096,
+    handoff_globs: ['**/HANDOFF.md', '**/handoff.md'],
+    max_doc_writes_without_code: 6,
+    doc_window_seconds: 300,
+    action: 'warn',
+  },
+  secret_dlp: {
+    enabled: true,
+    action: 'block',
+    scan_file_writes: true,
+    scan_shell_commands: true,
+    scan_mcp_calls: true,
+    entropy_detection: false,
+    entropy_threshold: 4.5,
+    allowlist_patterns: [],
+    ignore_paths: ['**/*.test.*', '**/*.spec.*'],
+  },
+  token_misuse: {
+    enabled: true,
+    max_step_tokens: 30000,
+    spike_action: 'warn',
+    zero_progress_call_threshold: 15,
+    zero_progress_token_threshold: 80000,
+    misuse_action: 'warn',
+    warn_cooldown_calls: 15,
+  },
+  workspace_jail: {
+    enabled: false,
+    action: 'block',
+    allow_reads_outside: false,
+    allow_agent_dirs: true,
+    allowed_paths: [],
+  },
+  output_scanner: {
+    enabled: true,
+    scan_secrets: true,
+    scan_prompt_injection: true,
+    inject_warning: true,
+    severity: 'warn',
+    ignore_paths: [],
+  },
+  context_advisor: {
+    enabled: true,
+    warn_tokens: 140000,
+    critical_tokens: 200000,
+    cooldown_tokens: 40000,
+    fallback_warn_calls: 80,
+  },
+  notifications: {
+    enabled: false,
+    on_decisions: ['block'],
+    timeout_ms: 3000,
+  },
+  ui: {
+    host: '127.0.0.1',
+    port: 4317,
+  },
+};
+
 export function getDefaultConfig(): HookGuardConfig {
-  return HookGuardConfigSchema.parse({});
+  return structuredClone(DEFAULT_CONFIG_OBJECT);
 }
 
 export function resolveEffectiveRules(config: HookGuardConfig): RuleConfig[] {
@@ -490,8 +632,9 @@ loop_detection:
   max_repeated_failures: 3
   max_same_command: 5
   command_window_seconds: 180
-  file_thrash_threshold: 6
+  file_thrash_threshold: 10
   file_thrash_window_seconds: 120
+  file_thrash_action: warn
   action: block
 
 budget:

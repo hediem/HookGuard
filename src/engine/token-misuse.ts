@@ -4,7 +4,6 @@ import {
   type NormalizedHookEvent,
 } from '../adapters/types.js';
 import type { TokenMisuseConfig } from '../config/schema.js';
-import { isDocOrReceiptFile } from './bloat-detector.js';
 import type { TokenCostEstimate } from './budget.js';
 import type { HistoricalToolEvent } from './loop-detector.js';
 
@@ -15,9 +14,21 @@ export interface TokenMisuseCheckResult {
   alerts: EvaluationAlert[];
 }
 
+function isDocumentationFile(filePath: string): boolean {
+  const normalized = filePath.replace(/\\/g, '/').toLowerCase();
+  const basename = normalized.split('/').pop() ?? normalized;
+  return (
+    basename.endsWith('.md') ||
+    basename.endsWith('.mdx') ||
+    basename.endsWith('.txt') ||
+    basename.endsWith('.rst') ||
+    basename.endsWith('.adoc')
+  );
+}
+
 export function isProductiveCodeWrite(actionType: string, target: string): boolean {
   if (actionType !== 'file_write' || !target) return false;
-  return !isDocOrReceiptFile(target);
+  return !isDocumentationFile(target);
 }
 
 /**

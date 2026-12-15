@@ -1,16 +1,6 @@
 import { parseArgs } from 'node:util';
 import type { AgentType } from './adapters/types.js';
-import { runAdviseCommand } from './commands/advise.js';
-import { runAllowOnceCommand } from './commands/allow-once.js';
-import { runCheckCommand } from './commands/check.js';
-import { runDoctorCommand } from './commands/doctor.js';
-import { runInitCommand, runUninstallCommand, type InitTarget } from './commands/init.js';
-import { runLogCommand } from './commands/log.js';
-import { runPruneCommand } from './commands/prune.js';
-import { runSessionExtendCommand } from './commands/session.js';
-import { runStatusCommand } from './commands/status.js';
-import { runTestCommand } from './commands/test.js';
-import { runUiCommand } from './commands/ui.js';
+import type { InitTarget } from './commands/init.js';
 
 const HELP_TEXT = `HookGuard - Lightweight local guardrail, loop detector & budget controller for AI coding agents
 
@@ -123,7 +113,7 @@ async function main(): Promise<void> {
   });
 
   if (values.version) {
-    process.stdout.write('hookguard 0.5.2\n');
+    process.stdout.write('hookguard 0.5.3\n');
     return;
   }
 
@@ -137,23 +127,32 @@ async function main(): Promise<void> {
   const adapter = parseAgentAdapter(typeof values.adapter === 'string' ? values.adapter : undefined);
 
   switch (command) {
-    case 'check':
+    case 'check': {
+      const { runCheckCommand } = await import('./commands/check.js');
       await runCheckCommand({ adapter, configPath });
       break;
-    case 'log':
+    }
+    case 'log': {
+      const { runLogCommand } = await import('./commands/log.js');
       await runLogCommand({ adapter, configPath });
       break;
-    case 'advise':
+    }
+    case 'advise': {
+      const { runAdviseCommand } = await import('./commands/advise.js');
       await runAdviseCommand({ adapter, configPath });
       break;
-    case 'init':
+    }
+    case 'init': {
+      const { runInitCommand } = await import('./commands/init.js');
       await runInitCommand({
         agent: parseInitTarget(typeof values.agent === 'string' ? values.agent : undefined),
         global: Boolean(values.global),
         force: Boolean(values.force),
       });
       break;
-    case 'uninstall':
+    }
+    case 'uninstall': {
+      const { runUninstallCommand } = await import('./commands/init.js');
       await runUninstallCommand({
         agent: parseInitTarget(typeof values.agent === 'string' ? values.agent : undefined),
         global: Boolean(values.global),
@@ -161,20 +160,26 @@ async function main(): Promise<void> {
         json: Boolean(values.json),
       });
       break;
-    case 'status':
+    }
+    case 'status': {
+      const { runStatusCommand } = await import('./commands/status.js');
       await runStatusCommand({
         json: Boolean(values.json),
         limit: typeof values.limit === 'string' ? Number(values.limit) : undefined,
         configPath,
       });
       break;
-    case 'doctor':
+    }
+    case 'doctor': {
+      const { runDoctorCommand } = await import('./commands/doctor.js');
       await runDoctorCommand({
         json: Boolean(values.json),
         configPath,
       });
       break;
-    case 'test':
+    }
+    case 'test': {
+      const { runTestCommand } = await import('./commands/test.js');
       await runTestCommand({
         cmd: typeof values.cmd === 'string' ? values.cmd : undefined,
         file: typeof values.file === 'string' ? values.file : undefined,
@@ -188,7 +193,9 @@ async function main(): Promise<void> {
         configPath,
       });
       break;
-    case 'allow-once':
+    }
+    case 'allow-once': {
+      const { runAllowOnceCommand } = await import('./commands/allow-once.js');
       await runAllowOnceCommand({
         cmd: typeof values.cmd === 'string' ? values.cmd : undefined,
         file: typeof values.file === 'string' ? values.file : undefined,
@@ -198,6 +205,7 @@ async function main(): Promise<void> {
         json: Boolean(values.json),
       });
       break;
+    }
     case 'session': {
       const subcommand = positionals[1] ?? 'extend';
       if (subcommand !== 'extend') {
@@ -211,6 +219,7 @@ async function main(): Promise<void> {
           : typeof positionals[2] === 'string'
             ? positionals[2]
             : undefined;
+      const { runSessionExtendCommand } = await import('./commands/session.js');
       await runSessionExtendCommand({
         sessionId,
         addCalls: typeof values.calls === 'string' ? Number(values.calls) : undefined,
@@ -219,20 +228,24 @@ async function main(): Promise<void> {
       });
       break;
     }
-    case 'prune':
+    case 'prune': {
+      const { runPruneCommand } = await import('./commands/prune.js');
       await runPruneCommand({
         days: typeof values.days === 'string' ? Number(values.days) : undefined,
         configPath,
         json: Boolean(values.json),
       });
       break;
-    case 'ui':
+    }
+    case 'ui': {
+      const { runUiCommand } = await import('./commands/ui.js');
       await runUiCommand({
         port: typeof values.port === 'string' ? Number(values.port) : undefined,
         host: typeof values.host === 'string' ? values.host : undefined,
         configPath,
       });
       break;
+    }
     default:
       process.stderr.write(`Unknown command: ${command}\n\n${HELP_TEXT}`);
       process.exitCode = 1;
