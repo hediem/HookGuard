@@ -58,15 +58,15 @@ token_misuse:
   enabled: true
   max_step_tokens: 30000          # Single-step token spike threshold
   spike_action: warn
-  zero_progress_call_threshold: 15   # 15+ read/search calls with zero file writes
-  zero_progress_token_threshold: 80000
-  misuse_action: warn             # warn (default, avoids interrupting read-heavy reviews) | block
+  zero_progress_call_threshold: 80   # 80+ read/search calls with zero file writes
+  zero_progress_token_threshold: 2000000
+  misuse_action: warn             # warn (default, non-interactive advisory) | block
   warn_cooldown_calls: 15
 ```
 
 - **Consecutive & Ping-Pong Command Loops (`action: block`):** Normalizes shell command whitespace/quotes and blocks repetitive failing retries when no file was edited in between.
 - **File Thrashing (`file_thrash_action: warn`):** Warns by default when an agent edits the same file 10+ times within 120s (can be set to `block` for strict unattended runs).
-- **Zero-Progress Token Burn (`misuse_action: warn`):** Distinguishes productive heavy coding sessions (where source files are being written) from stalled exploration loops burning `80K+` tokens across `15+` consecutive read-only steps, warning with a 15-call cooldown so deep investigation and code-review sessions aren't abruptly blocked.
+- **Zero-Progress Token Burn (`misuse_action: warn`):** Distinguishes productive heavy coding sessions (where source files are being written) from stalled exploration loops burning `2M+` tokens across `80+` consecutive read-only steps (while exempting ephemeral subagents), logging a non-interactive warning with a 15-call cooldown so deep investigation and code-review sessions aren't interrupted.
 
 ---
 

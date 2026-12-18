@@ -1101,12 +1101,14 @@ describe('Context /compact Advisor & Exact Antigravity Transcript Usage', () => 
         env,
       });
 
-    // Call 1 hits 1/1 (100% warn -> force_ask), Call 2 hits 2/1 (>100% block -> deny, status = budget_exceeded)
-    expect(JSON.parse(runCheck('heal-sess').stdout.trim()).decision).toBe('force_ask');
+    // Call 1 hits 1/1 (100% turn_limit_warn -> non-interactive allow + SQLite warn), Call 2 hits 2/1 (>100% block -> deny, status = budget_exceeded)
+    expect(JSON.parse(runCheck('heal-sess').stdout.trim()).decision).toBe('allow');
     expect(JSON.parse(runCheck('heal-sess').stdout.trim()).decision).toBe('deny');
 
     let db = openDatabase(dbPath);
-    expect(new HookGuardRepository(db).getSession('heal-sess')?.status).toBe('budget_exceeded');
+    const healedBefore = new HookGuardRepository(db).getSession('heal-sess');
+    expect(healedBefore?.status).toBe('budget_exceeded');
+    expect(healedBefore?.warned_calls).toBe(1);
     db.close();
 
     // User raises max_calls_per_session in hookguard.yaml -> next call heals status back to 'active'

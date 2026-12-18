@@ -2,6 +2,7 @@ import {
   classifyToolAction,
   extractPayloadSessionTitle,
   extractToolOutputPreview,
+  requiresInteractiveApproval,
   type EvaluationResult,
   type HookAdapter,
   type HookPhase,
@@ -125,22 +126,30 @@ export const codexAdapter: HookAdapter = {
   },
 
   formatPreToolResponse(result: EvaluationResult, advisory?: string): Record<string, unknown> {
+    const interactiveWarn = requiresInteractiveApproval(result);
     const decision =
       result.decision === 'block'
         ? 'deny'
-        : result.decision === 'warn'
+        : interactiveWarn
           ? 'ask'
           : 'allow';
 
     const response: Record<string, unknown> = { decision };
-    if (result.reason) {
+    if (result.reason && decision !== 'allow') {
       response.reason = `[HookGuard] ${result.reason}`;
     }
-    if (advisory && result.decision === 'allow') {
-      response.hookSpecificOutput = {
-        hookEventName: 'PreToolUse',
-        additionalContext: advisory,
-      };
+    if (decision === 'allow') {
+      const warnNote =
+        result.decision === 'warn' && result.reason
+          ? `[HookGuard Warning] ${result.reason}`
+          : undefined;
+      const combinedAdvisory = [warnNote, advisory].filter(Boolean).join('\n\n');
+      if (combinedAdvisory) {
+        response.hookSpecificOutput = {
+          hookEventName: 'PreToolUse',
+          additionalContext: combinedAdvisory,
+        };
+      }
     }
     return response;
   },

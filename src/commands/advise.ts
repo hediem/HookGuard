@@ -101,6 +101,10 @@ export async function processAdvisePayload(
       isSubagent,
     });
 
+    if (!session && !evalRes.shouldAdvise) {
+      return {};
+    }
+
     repo.recordContextAdvisorState({
       sessionId: event.sessionId,
       agent: event.agent,

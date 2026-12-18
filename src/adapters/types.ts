@@ -85,6 +85,26 @@ export interface EvaluationResult {
   estimatedCostUsd: number;
 }
 
+const INTERACTIVE_APPROVAL_ALERT_TYPES = new Set<AlertType>([
+  'security_warn',
+  'secret_dlp',
+  'workspace_jail',
+  'concurrency_limit',
+]);
+
+/**
+ * Returns true only when a `warn` decision represents a security/boundary warning
+ * that requires interactive human confirmation (`ask` / `force_ask`), or when
+ * `result.alerts` is empty (backward compatibility with synthetic adapter warn tests).
+ * Behavioral, token, and budget warnings return false so adapters emit `allow`
+ * (injecting advisory context where supported) while SQLite still logs `warn`.
+ */
+export function requiresInteractiveApproval(result: EvaluationResult): boolean {
+  if (result.decision !== 'warn') return false;
+  if (result.alerts.length === 0) return true;
+  return result.alerts.some((a) => INTERACTIVE_APPROVAL_ALERT_TYPES.has(a.type));
+}
+
 export interface HookAdapter {
   readonly name: AgentType;
   matches(payload: Record<string, unknown>): boolean;

@@ -46,6 +46,7 @@ function isWithinRoot(candidateNorm: string, rootNorm: string): boolean {
 export function evaluateWorkspaceJail(
   event: NormalizedHookEvent,
   config: WorkspaceJailConfig,
+  sessionWorkspacePaths?: string[],
 ): WorkspaceJailCheckResult {
   if (!config.enabled || !event.target) {
     return { triggered: false };
@@ -69,8 +70,20 @@ export function evaluateWorkspaceJail(
   }
 
   const projectRoot = resolveProjectId(event.cwd);
-  if (projectRoot) {
+  if (projectRoot && projectRoot !== 'unknown') {
     allowedRoots.add(normRoot(projectRoot));
+  }
+
+  if (sessionWorkspacePaths) {
+    for (const swp of sessionWorkspacePaths) {
+      if (swp && swp.trim()) {
+        allowedRoots.add(normRoot(swp));
+        const resolvedSwp = resolveProjectId(swp);
+        if (resolvedSwp && resolvedSwp !== 'unknown') {
+          allowedRoots.add(normRoot(resolvedSwp));
+        }
+      }
+    }
   }
 
   if (config.allow_agent_dirs) {

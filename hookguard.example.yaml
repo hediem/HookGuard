@@ -134,8 +134,8 @@ token_misuse:
   enabled: true
   max_step_tokens: 30000
   spike_action: warn
-  zero_progress_call_threshold: 15
-  zero_progress_token_threshold: 80000
+  zero_progress_call_threshold: 80
+  zero_progress_token_threshold: 2000000
   misuse_action: warn
   warn_cooldown_calls: 15
 

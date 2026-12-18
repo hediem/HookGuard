@@ -1,6 +1,6 @@
 import { performance } from 'node:perf_hooks';
 import { detectAdapter } from '../adapters/detect.js';
-import type { AgentType } from '../adapters/types.js';
+import { requiresInteractiveApproval, type AgentType } from '../adapters/types.js';
 import { getDefaultConfig } from '../config/defaults.js';
 import { loadConfig } from '../config/loader.js';
 import type { HookGuardConfig } from '../config/schema.js';
@@ -15,7 +15,11 @@ import { openDatabase } from '../storage/db.js';
 import { HookGuardRepository } from '../storage/repository.js';
 import { lookupAntigravitySessionInfo } from '../utils/antigravity-titles.js';
 import { dispatchWebhookNotification } from '../utils/notifier.js';
-import { resolveProjectId } from '../utils/project.js';
+import {
+  extractAntigravityBrainSessionId,
+  isGlobalAgentConfigOrHomePath,
+  resolveProjectId,
+} from '../utils/project.js';
 import { readStdinJson } from '../utils/stdin.js';
 
 export interface CheckCommandOptions {
@@ -87,8 +91,38 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
     if (isSubagent) {
       event.isSubagent = true;
     }
-    const recentLimit = Math.max(100, (config.token_misuse.warn_cooldown_calls ?? 15) + 30);
+    const recentLimit = Math.max(
+      100,
+      config.token_misuse.zero_progress_call_threshold + 20,
+      (config.token_misuse.warn_cooldown_calls ?? 15) + 30,
+    );
     const recentEvents = repo.getRecentEvents(event.sessionId, recentLimit);
+
+    const sessionWorkspacePathSet = new Set<string>();
+    const addProjectRootCandidate = (candidate?: string | null) => {
+      if (candidate && candidate.trim() && !isGlobalAgentConfigOrHomePath(candidate)) {
+        sessionWorkspacePathSet.add(candidate.trim());
+      }
+    };
+    addProjectRootCandidate(session?.workspace_path);
+    addProjectRootCandidate(session?.project_id);
+
+    const brainParentId = extractAntigravityBrainSessionId(event.cwd);
+    const parentIdsToLookup = new Set<string>();
+    if (brainParentId && brainParentId !== event.sessionId) {
+      parentIdsToLookup.add(brainParentId);
+    }
+    const explicitParentId = event.parentSessionId ?? session?.parent_session_id ?? undefined;
+    if (explicitParentId && explicitParentId !== event.sessionId) {
+      parentIdsToLookup.add(explicitParentId);
+    }
+    for (const pid of parentIdsToLookup) {
+      const parentSess = repo.getSession(pid);
+      addProjectRootCandidate(parentSess?.workspace_path);
+      addProjectRootCandidate(parentSess?.project_id);
+    }
+    const sessionWorkspacePaths =
+      sessionWorkspacePathSet.size > 0 ? Array.from(sessionWorkspacePathSet) : undefined;
 
     const activeInFlightCommands =
       config.concurrency_guard.enabled && event.actionType === 'shell'
@@ -181,6 +215,7 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
       projectSpentUsd,
       projectAlreadyWarned,
       activeInFlightCommands,
+      sessionWorkspacePaths,
     });
 
     if (result.decision === 'block' || result.decision === 'warn') {
@@ -217,7 +252,9 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
           previousCompactMarker: session?.last_compact_marker ?? null,
           fallbackStepTokens: result.estimatedInputTokens + result.estimatedOutputTokens,
           projectedCallCount: (session?.total_calls ?? 0) + 1,
-          canEmitAdvisory: result.decision === 'allow',
+          canEmitAdvisory:
+            result.decision === 'allow' ||
+            (result.decision === 'warn' && !requiresInteractiveApproval(result)),
           isSubagent,
         })
       : undefined;

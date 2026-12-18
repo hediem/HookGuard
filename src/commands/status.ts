@@ -2,6 +2,7 @@ import { loadConfig } from '../config/loader.js';
 import { openDatabase, resolveDatabasePath } from '../storage/db.js';
 import { HookGuardRepository } from '../storage/repository.js';
 import { enrichSessionsWithAntigravityTitles } from '../utils/antigravity-titles.js';
+import { formatProjectDisplayName } from '../utils/project.js';
 
 export interface StatusCommandOptions {
   json?: boolean;
@@ -56,7 +57,7 @@ export async function runStatusCommand(options: StatusCommandOptions = {}): Prom
       lines.push('');
       lines.push('Projects / Parallel Lanes:');
       for (const p of projects) {
-        const name = p.projectId.split('/').pop() || p.projectId;
+        const name = formatProjectDisplayName(p.projectId);
         const cachedNote =
           p.estimatedCachedTokens > 0
             ? ` cached=${(p.estimatedCachedTokens / 1000).toFixed(1)}k`

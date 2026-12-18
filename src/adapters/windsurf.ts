@@ -3,6 +3,7 @@ import {
   extractToolOutputPreview,
   extractWriteContent,
   pickString,
+  requiresInteractiveApproval,
   serializeBounded,
   type ActionType,
   type EvaluationResult,
@@ -114,14 +115,15 @@ export const windsurfAdapter: HookAdapter = {
   },
 
   formatPreToolResponse(result: EvaluationResult): Record<string, unknown> {
+    const interactiveWarn = requiresInteractiveApproval(result);
     const decision =
       result.decision === 'block'
         ? 'deny'
-        : result.decision === 'warn'
+        : interactiveWarn
           ? 'ask'
           : 'allow';
     const response: Record<string, unknown> = { decision };
-    if (result.reason) {
+    if (result.reason && decision !== 'allow') {
       response.reason = `[HookGuard] ${result.reason}`;
     }
     return response;

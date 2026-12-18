@@ -80,9 +80,11 @@ export function evaluateTokenMisuse(
   }
 
   // 2. Progress-aware zero-progress token burn check (PreToolUse only)
-  // Never penalize a turn that is actively writing productive source code or calling UI/meta/bookkeeping tools.
+  // Never penalize ephemeral subagents (e.g. read-only browser/research workers), turns actively
+  // writing productive source code, or UI/meta/bookkeeping tools.
   if (
     event.phase === 'pre' &&
+    !event.isSubagent &&
     !isProductiveCodeWrite(event.actionType, event.target) &&
     !isBookkeepingOrMetaTool(event.toolName, event.actionType, event.target)
   ) {

@@ -1168,6 +1168,7 @@ export const App: React.FC = () => {
                 >
                   <option value="all">All Statuses</option>
                   <option value="active">Active</option>
+                  <option value="idle">Idle</option>
                   <option value="budget_warned">Warned (&ge;80%)</option>
                   <option value="budget_exceeded">Capped / Exceeded</option>
                 </select>
@@ -1201,7 +1202,9 @@ export const App: React.FC = () => {
                       ) : (
                         sessionsPage.map((s) => {
                           const displayTitle = getSessionDisplayTitle(s);
-                          const projectBadge = getProjectBadgeName(s.workspace_path);
+                          const projectBadge = getProjectBadgeName(
+                            s.project_id ?? s.workspace_path,
+                          );
                           const tooltip = getSessionTooltip(s);
                           const effectiveCap =
                             maxCallsCap && maxCallsCap > 0
@@ -1241,7 +1244,7 @@ export const App: React.FC = () => {
                                     {s.agent}
                                   </span>
                                   <span
-                                    title={s.workspace_path}
+                                    title={s.project_id ?? s.workspace_path}
                                     className="rounded bg-indigo-500/10 px-2 py-0.5 font-mono text-[10px] text-indigo-300 border border-indigo-500/25 max-w-[130px] truncate"
                                   >
                                     {projectBadge}
@@ -1534,9 +1537,10 @@ export const App: React.FC = () => {
                         alertsPage.map((a) => {
                           const sessTitle =
                             a.session_title?.trim() || `#${getShortSessionId(a.session_id)}`;
-                          const projBadge = a.workspace_path
-                            ? getProjectBadgeName(a.workspace_path)
-                            : null;
+                          const projBadge =
+                            a.project_id || a.workspace_path
+                              ? getProjectBadgeName(a.project_id ?? a.workspace_path)
+                              : null;
                           const isTurnAlert =
                             a.type === 'turn_limit_warn' || a.type === 'turn_limit_exceeded';
                           const isBudgetAlert =

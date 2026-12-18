@@ -164,7 +164,9 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
   if (!sessionId) return null;
 
   const displayTitle = session ? getSessionDisplayTitle(session) : sessionId;
-  const projectBadge = session ? getProjectBadgeName(session.workspace_path) : 'workspace';
+  const projectBadge = session
+    ? getProjectBadgeName(session.project_id ?? session.workspace_path)
+    : 'workspace';
   const budgetLimit = session && session.budget_limit_usd > 0 ? session.budget_limit_usd : 5;
   const budgetPct = session
     ? Math.min(100, (session.estimated_cost_usd / budgetLimit) * 100)
@@ -301,7 +303,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
                     {session.agent}
                   </span>
                   <span
-                    title={session.workspace_path}
+                    title={session.project_id ?? session.workspace_path}
                     className="rounded bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300 border border-indigo-500/25 truncate max-w-[200px]"
                   >
                     {projectBadge}

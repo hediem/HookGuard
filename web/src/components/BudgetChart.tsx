@@ -63,7 +63,7 @@ export const BudgetChart: React.FC<BudgetChartProps> = ({
           session.status === 'budget_warned';
 
         const displayTitle = getSessionDisplayTitle(session);
-        const projectBadge = getProjectBadgeName(session.workspace_path);
+        const projectBadge = getProjectBadgeName(session.project_id ?? session.workspace_path);
         const tooltip = getSessionTooltip(session);
         const activeCtx = session.active_context_tokens ?? 0;
         const isSubagent = isSubagentSession(session);
@@ -96,7 +96,7 @@ export const BudgetChart: React.FC<BudgetChartProps> = ({
                   {session.agent}
                 </span>
                 <span
-                  title={session.workspace_path}
+                  title={session.project_id ?? session.workspace_path}
                   className="shrink-0 rounded bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300 border border-indigo-500/25 truncate max-w-[110px]"
                 >
                   {projectBadge}

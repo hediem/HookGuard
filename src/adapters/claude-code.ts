@@ -3,6 +3,7 @@ import {
   detectSubagentInfo,
   extractPayloadSessionTitle,
   extractToolOutputPreview,
+  requiresInteractiveApproval,
   type EvaluationResult,
   type HookAdapter,
   type HookPhase,
@@ -119,10 +120,11 @@ export const claudeCodeAdapter: HookAdapter = {
   },
 
   formatPreToolResponse(result: EvaluationResult, advisory?: string): Record<string, unknown> {
+    const interactiveWarn = requiresInteractiveApproval(result);
     const permissionDecision =
       result.decision === 'block'
         ? 'deny'
-        : result.decision === 'warn'
+        : interactiveWarn
           ? 'ask'
           : 'allow';
 
@@ -131,12 +133,19 @@ export const claudeCodeAdapter: HookAdapter = {
       permissionDecision,
     };
 
-    if (result.reason) {
+    if (result.reason && permissionDecision !== 'allow') {
       hookSpecificOutput.permissionDecisionReason = `[HookGuard] ${result.reason}`;
     }
 
-    if (advisory && result.decision === 'allow') {
-      hookSpecificOutput.additionalContext = advisory;
+    if (permissionDecision === 'allow') {
+      const warnNote =
+        result.decision === 'warn' && result.reason
+          ? `[HookGuard Warning] ${result.reason}`
+          : undefined;
+      const combinedAdvisory = [warnNote, advisory].filter(Boolean).join('\n\n');
+      if (combinedAdvisory) {
+        hookSpecificOutput.additionalContext = combinedAdvisory;
+      }
     }
 
     return { hookSpecificOutput };

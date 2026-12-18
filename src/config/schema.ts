@@ -166,8 +166,8 @@ export const TokenMisuseSchema = z.object({
   enabled: z.boolean().default(true),
   max_step_tokens: z.number().int().min(500).default(30000),
   spike_action: z.enum(['block', 'warn']).default('warn'),
-  zero_progress_call_threshold: z.number().int().min(3).default(15),
-  zero_progress_token_threshold: z.number().int().min(1000).default(80000),
+  zero_progress_call_threshold: z.number().int().min(3).default(80),
+  zero_progress_token_threshold: z.number().int().min(1000).default(2000000),
   misuse_action: z.enum(['block', 'warn']).default('warn'),
   warn_cooldown_calls: z.number().int().min(1).max(200).default(15),
 });

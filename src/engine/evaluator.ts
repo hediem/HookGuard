@@ -33,6 +33,7 @@ export interface EvaluationContext {
   projectSpentUsd?: number;
   projectAlreadyWarned?: boolean;
   activeInFlightCommands?: ActiveInFlightCommand[];
+  sessionWorkspacePaths?: string[];
 }
 
 const DECISION_RANK: Record<Decision, number> = {
@@ -87,7 +88,11 @@ export function evaluateHookEvent(
   }
 
   // 2. Optional Workspace Jail boundary enforcement
-  const jailResult = evaluateWorkspaceJail(event, config.workspace_jail);
+  const jailResult = evaluateWorkspaceJail(
+    event,
+    config.workspace_jail,
+    context.sessionWorkspacePaths,
+  );
   if (jailResult.triggered && jailResult.decision && jailResult.reason) {
     if (jailResult.alert) alerts.push(jailResult.alert);
     applyCandidate(jailResult.decision, jailResult.reason, jailResult.alert?.ruleId);

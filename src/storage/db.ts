@@ -28,7 +28,7 @@ function execWithRetry(db: DatabaseSync, sql: string, retries = 8): void {
   }
 }
 
-const CURRENT_SCHEMA_VERSION = 5;
+const CURRENT_SCHEMA_VERSION = 6;
 
 export function openDatabase(explicitPath?: string): DatabaseSync {
   const dbPath = resolveDatabasePath(explicitPath);
@@ -162,4 +162,26 @@ function ensureMigrations(db: DatabaseSync): void {
       `,
     );
   }
+
+  // Schema v6 data hygiene:
+  // 1. Normalize legacy lowercase Windows drive letters ([a-z]:/ or [a-z]:\) on sessions.
+  // 2. Purge zero-call ghost sessions created by non-advising PreInvocation checks when no alerts reference them.
+  execWithRetry(
+    db,
+    `
+    UPDATE sessions
+    SET project_id = UPPER(SUBSTR(project_id, 1, 1)) || SUBSTR(project_id, 2)
+    WHERE project_id GLOB '[a-z]:*'
+      AND (SUBSTR(project_id, 2, 2) = ':/' OR SUBSTR(project_id, 2, 2) = ':\\');
+
+    UPDATE sessions
+    SET workspace_path = UPPER(SUBSTR(workspace_path, 1, 1)) || SUBSTR(workspace_path, 2)
+    WHERE workspace_path GLOB '[a-z]:*'
+      AND (SUBSTR(workspace_path, 2, 2) = ':/' OR SUBSTR(workspace_path, 2, 2) = ':\\');
+
+    DELETE FROM sessions
+    WHERE total_calls = 0
+      AND id NOT IN (SELECT DISTINCT session_id FROM alerts WHERE session_id IS NOT NULL);
+    `,
+  );
 }

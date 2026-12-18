@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
 import type { ActionType, NormalizedHookEvent } from '../adapters/types.js';
 import { runDoctorDiagnostics } from '../commands/doctor.js';
-import type { ReplayChange } from '../commands/test.js';
+import { evaluateStoredPreEventsReplay } from '../commands/test.js';
 import { DEFAULT_CONFIG_YAML, getDefaultConfig } from '../config/defaults.js';
 import {
   findConfigFile,
@@ -1037,51 +1037,14 @@ export function createDashboardServer(options: DashboardServerOptions): http.Ser
                 offset: 0,
               }).events;
 
-              const allChanges: ReplayChange[] = [];
-              let newlyBlocked = 0;
-              let newlyWarned = 0;
-              let newlyAllowed = 0;
-
-              for (const ev of preEvents) {
-                const normalized: NormalizedHookEvent = {
-                  agent: 'generic',
-                  phase: 'pre',
-                  sessionId: ev.session_id,
-                  toolName: ev.tool_name,
-                  actionType: ev.action_type as ActionType,
-                  target: ev.target,
-                  cwd: options.cwd,
-                  rawInputChars: ev.target.length,
-                  rawOutputChars: 0,
-                  isError: ev.is_error === 1,
-                  timestamp: ev.created_at,
-                };
-
-                const evaluated = evaluateHookEvent(normalized, activeConfig, {
-                  recentEvents: [],
-                  sessionSpentUsd: 0,
-                  sessionAlreadyWarned: false,
-                });
-
-                const newRuleId = evaluated.matchedRuleId ?? null;
-                if (evaluated.decision !== ev.decision || newRuleId !== ev.matched_rule_id) {
-                  if (evaluated.decision === 'block' && ev.decision !== 'block') newlyBlocked += 1;
-                  if (evaluated.decision === 'warn' && ev.decision !== 'warn') newlyWarned += 1;
-                  if (evaluated.decision === 'allow' && ev.decision !== 'allow') newlyAllowed += 1;
-
-                  allChanges.push({
-                    eventId: ev.id,
-                    sessionId: ev.session_id,
-                    actionType: ev.action_type,
-                    target: ev.target,
-                    oldDecision: ev.decision,
-                    newDecision: evaluated.decision,
-                    oldRuleId: ev.matched_rule_id,
-                    newRuleId,
-                    reason: evaluated.reason,
-                  });
-                }
-              }
+              const {
+                changes: allChanges,
+                newlyBlocked,
+                newlyWarned,
+                newlyAllowed,
+              } = evaluateStoredPreEventsReplay(repo, preEvents, activeConfig, {
+                fallbackCwd: options.cwd,
+              });
 
               sendJson(res, 200, {
                 mode: activeConfig.mode,

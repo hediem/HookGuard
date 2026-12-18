@@ -113,7 +113,7 @@ async function main(): Promise<void> {
   });
 
   if (values.version) {
-    process.stdout.write('hookguard 0.5.3\n');
+    process.stdout.write('hookguard 0.5.4\n');
     return;
   }
 

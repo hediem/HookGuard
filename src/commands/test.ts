@@ -1,9 +1,18 @@
-import type { ActionType, Decision, NormalizedHookEvent } from '../adapters/types.js';
+import type { ActionType, AgentType, Decision, NormalizedHookEvent } from '../adapters/types.js';
 import { loadConfig } from '../config/loader.js';
+import type { HookGuardConfig } from '../config/schema.js';
 import { evaluateHookEvent } from '../engine/evaluator.js';
 import { getCandidateFilePaths, resolveCanonicalPath } from '../engine/rules.js';
 import { openDatabase } from '../storage/db.js';
-import { HookGuardRepository } from '../storage/repository.js';
+import {
+  HookGuardRepository,
+  type SessionRecord,
+  type ToolEventRecord,
+} from '../storage/repository.js';
+import {
+  extractAntigravityBrainSessionId,
+  isGlobalAgentConfigOrHomePath,
+} from '../utils/project.js';
 
 export interface RuleTestOptions {
   cmd?: string;
@@ -115,9 +124,148 @@ export async function testSingleTarget(options: RuleTestOptions): Promise<Single
   };
 }
 
+export interface EvaluatedReplayDiff {
+  changes: ReplayChange[];
+  newlyBlocked: number;
+  newlyWarned: number;
+  newlyAllowed: number;
+}
+
+/**
+ * Shared replay evaluator used by both `hookguard test --replay` and the dashboard
+ * `/api/test` History Replay Diff endpoint. Resolves each recorded event's session
+ * `workspace_path`, `agent`, `isSubagent`, and `sessionWorkspacePaths` (including parent
+ * Antigravity brain scratch roots) via a per-run session cache.
+ */
+export function evaluateStoredPreEventsReplay(
+  repo: HookGuardRepository,
+  preEvents: ToolEventRecord[],
+  config: HookGuardConfig,
+  options: { explicitCwd?: string; fallbackCwd?: string } = {},
+): EvaluatedReplayDiff {
+  const hasExplicitCwd =
+    typeof options.explicitCwd === 'string' && options.explicitCwd.trim().length > 0;
+  const fallbackCwd = hasExplicitCwd
+    ? options.explicitCwd!
+    : options.fallbackCwd || process.cwd();
+
+  const sessionCache = new Map<string, SessionRecord | null>();
+  const getCachedSession = (sid: string): SessionRecord | undefined => {
+    if (sessionCache.has(sid)) {
+      return sessionCache.get(sid) ?? undefined;
+    }
+    const found = repo.getSession(sid) ?? null;
+    sessionCache.set(sid, found);
+    return found ?? undefined;
+  };
+
+  const resolveReplayWorkspacePaths = (
+    sess: SessionRecord | undefined,
+    eventCwd: string,
+    sid: string,
+  ): string[] | undefined => {
+    const roots = new Set<string>();
+    const addCandidate = (candidate?: string | null) => {
+      if (candidate && candidate.trim() && !isGlobalAgentConfigOrHomePath(candidate)) {
+        roots.add(candidate.trim());
+      }
+    };
+    addCandidate(sess?.workspace_path);
+    addCandidate(sess?.project_id);
+
+    const parentIds = new Set<string>();
+    const brainParentId = extractAntigravityBrainSessionId(eventCwd);
+    if (brainParentId && brainParentId !== sid) {
+      parentIds.add(brainParentId);
+    }
+    if (sess?.parent_session_id && sess.parent_session_id !== sid) {
+      parentIds.add(sess.parent_session_id);
+    }
+    for (const pid of parentIds) {
+      const parentSess = getCachedSession(pid);
+      addCandidate(parentSess?.workspace_path);
+      addCandidate(parentSess?.project_id);
+    }
+    return roots.size > 0 ? Array.from(roots) : undefined;
+  };
+
+  const changes: ReplayChange[] = [];
+  let newlyBlocked = 0;
+  let newlyWarned = 0;
+  let newlyAllowed = 0;
+
+  for (const ev of preEvents) {
+    const sess = getCachedSession(ev.session_id);
+    const eventCwd = hasExplicitCwd
+      ? fallbackCwd
+      : sess?.workspace_path && sess.workspace_path.trim()
+        ? sess.workspace_path
+        : fallbackCwd;
+    const eventAgent = (sess?.agent as AgentType | undefined) || 'generic';
+    const isSubagent = Boolean(
+      sess?.is_subagent ||
+        sess?.parent_session_id ||
+        (sess?.title ?? '').trim().startsWith('↳'),
+    );
+    const sessionWorkspacePaths = hasExplicitCwd
+      ? undefined
+      : resolveReplayWorkspacePaths(sess, eventCwd, ev.session_id);
+
+    const normalized: NormalizedHookEvent = {
+      agent: eventAgent,
+      phase: 'pre',
+      sessionId: ev.session_id,
+      isSubagent: isSubagent || undefined,
+      parentSessionId: sess?.parent_session_id ?? undefined,
+      toolName: ev.tool_name,
+      actionType: ev.action_type as ActionType,
+      target: ev.target,
+      cwd: eventCwd,
+      rawInputChars: ev.target.length,
+      rawOutputChars: 0,
+      isError: ev.is_error === 1,
+      timestamp: ev.created_at,
+    };
+
+    const evaluated = evaluateHookEvent(normalized, config, {
+      recentEvents: [],
+      sessionSpentUsd: 0,
+      sessionAlreadyWarned: false,
+      sessionWorkspacePaths,
+    });
+
+    const newRuleId = evaluated.matchedRuleId ?? null;
+    if (evaluated.decision !== ev.decision || newRuleId !== ev.matched_rule_id) {
+      if (evaluated.decision === 'block' && ev.decision !== 'block') newlyBlocked += 1;
+      if (evaluated.decision === 'warn' && ev.decision !== 'warn') newlyWarned += 1;
+      if (evaluated.decision === 'allow' && ev.decision !== 'allow') newlyAllowed += 1;
+
+      changes.push({
+        eventId: ev.id,
+        sessionId: ev.session_id,
+        actionType: ev.action_type,
+        target: ev.target,
+        oldDecision: ev.decision,
+        newDecision: evaluated.decision,
+        oldRuleId: ev.matched_rule_id,
+        newRuleId,
+        reason: evaluated.reason,
+      });
+    }
+  }
+
+  return {
+    changes,
+    newlyBlocked,
+    newlyWarned,
+    newlyAllowed,
+  };
+}
+
 export async function replayStoredEvents(options: RuleTestOptions): Promise<ReplayTestResult> {
-  const cwd = options.cwd ?? process.cwd();
-  const { config, configPath } = await loadConfig(cwd, options.configPath);
+  const hasExplicitCwd = typeof options.cwd === 'string' && options.cwd.trim().length > 0;
+  const fallbackCwd = hasExplicitCwd ? options.cwd! : process.cwd();
+  const { config, configPath } = await loadConfig(fallbackCwd, options.configPath);
   const limit = options.limit && options.limit > 0 ? options.limit : 200;
 
   const db = openDatabase(options.dbPath);
@@ -129,51 +277,15 @@ export async function replayStoredEvents(options: RuleTestOptions): Promise<Repl
     });
     const preEvents = events.filter((ev) => ev.phase === 'pre');
 
-    const changes: ReplayChange[] = [];
-    let newlyBlocked = 0;
-    let newlyWarned = 0;
-    let newlyAllowed = 0;
-
-    for (const ev of preEvents) {
-      const normalized: NormalizedHookEvent = {
-        agent: 'generic',
-        phase: 'pre',
-        sessionId: ev.session_id,
-        toolName: ev.tool_name,
-        actionType: ev.action_type as ActionType,
-        target: ev.target,
-        cwd,
-        rawInputChars: ev.target.length,
-        rawOutputChars: 0,
-        isError: ev.is_error === 1,
-        timestamp: ev.created_at,
-      };
-
-      const evaluated = evaluateHookEvent(normalized, config, {
-        recentEvents: [],
-        sessionSpentUsd: 0,
-        sessionAlreadyWarned: false,
-      });
-
-      const newRuleId = evaluated.matchedRuleId ?? null;
-      if (evaluated.decision !== ev.decision || newRuleId !== ev.matched_rule_id) {
-        if (evaluated.decision === 'block' && ev.decision !== 'block') newlyBlocked += 1;
-        if (evaluated.decision === 'warn' && ev.decision !== 'warn') newlyWarned += 1;
-        if (evaluated.decision === 'allow' && ev.decision !== 'allow') newlyAllowed += 1;
-
-        changes.push({
-          eventId: ev.id,
-          sessionId: ev.session_id,
-          actionType: ev.action_type,
-          target: ev.target,
-          oldDecision: ev.decision,
-          newDecision: evaluated.decision,
-          oldRuleId: ev.matched_rule_id,
-          newRuleId,
-          reason: evaluated.reason,
-        });
-      }
-    }
+    const { changes, newlyBlocked, newlyWarned, newlyAllowed } = evaluateStoredPreEventsReplay(
+      repo,
+      preEvents,
+      config,
+      {
+        explicitCwd: hasExplicitCwd ? options.cwd : undefined,
+        fallbackCwd,
+      },
+    );
 
     return {
       mode: config.mode,

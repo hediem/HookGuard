@@ -235,7 +235,7 @@ export const RECOMMENDED_RULES: RuleConfig[] = [
     target: 'command',
     match: {
       regex:
-        '(?:\\bcurl\\b[^;&|\\r\\n]*(?:(?:-d|--data(?:-binary|-raw|-urlencode)?|-F|--form)\\s+[\'"]?(?:[^\\s\'"]*=)?@|(?:-T|--upload-file)\\s+[\'"]?)[^\\s\'"]*(?:\\.env(?!\\.(?:example|sample|template)\\b)|\\.(?:pem|key)\\b|id_rsa|\\.ssh|\\.aws[/\\\\]credentials|\\.kube[/\\\\]config|\\.npmrc|\\.netrc|/proc/[^\\s\'"]*/environ))|(?:\\bcurl\\b[^;&|\\r\\n]*(?:-d|--data(?:-binary|-raw|-urlencode)?)\\s+[\'"]?\\$\\((?:cat|printenv|env)\\b)|(?:\\bwget\\b[^;&|\\r\\n]*--post-file[=\\s][\'"]?[^\\s\'"]*(?:\\.env(?!\\.(?:example|sample|template)\\b)|\\.(?:pem|key)\\b|id_rsa|\\.ssh|\\.aws))|(?:\\b(?:Invoke-RestMethod|Invoke-WebRequest|irm|iwr)\\b[^;&|\\r\\n]*-InFile\\s+[\'"]?[^\\s\'"]*(?:\\.env(?!\\.(?:example|sample|template)\\b)|\\.(?:pem|key)\\b|id_rsa|\\.ssh|\\.aws))|(?:\\b(?:nc|ncat|netcat)\\b[^;&|\\r\\n]*<\\s*[^\\s]*(?:\\.env|\\.(?:pem|key)\\b|id_rsa))|(?:/dev/tcp/[^\\s]+)',
+        '(?:\\bcurl\\b[^;&|\\r\\n]*(?:(?:-d|--data(?:-binary|-raw|-urlencode)?|-F|--form)\\s+[\'"]?(?:[^\\s\'"]*=)?@|(?:-T|--upload-file)\\s+[\'"]?)[^\\s\'"]*(?:\\.env(?!\\.(?:example|sample|template)\\b)|\\.(?:pem|key)\\b|id_rsa|\\.ssh|\\.aws[/\\\\]credentials|\\.kube[/\\\\]config|\\.npmrc|\\.netrc|/proc/[^\\s\'"]*/environ))|(?:\\bcurl\\b[^;&|\\r\\n]*(?:-d|--data(?:-binary|-raw|-urlencode)?)\\s+[\'"]?\\$\\((?:cat|printenv|env)\\b)|(?:\\bwget\\b[^;&|\\r\\n]*--post-file[=\\s][\'"]?[^\\s\'"]*(?:\\.env(?!\\.(?:example|sample|template)\\b)|\\.(?:pem|key)\\b|id_rsa|\\.ssh|\\.aws))|(?:\\b(?:Invoke-RestMethod|Invoke-WebRequest|irm|iwr)\\b[^;&|\\r\\n]*-InFile\\s+[\'"]?[^\\s\'"]*(?:\\.env(?!\\.(?:example|sample|template)\\b)|\\.(?:pem|key)\\b|id_rsa|\\.ssh|\\.aws))|(?:\\b(?:nc|ncat|netcat)\\b[^;&|\\r\\n]*<\\s*[^\\s]*(?:\\.env|\\.(?:pem|key)\\b|id_rsa))|(?:/dev/udp/[^\\s;|&\'"]*)|(?:(?<!(?:^|[;&|\\r\\n\'"]|(?<![<$])\\()\\s*(?:(?:timeout\\s+(?:-[a-zA-Z0-9]+\\s+\\S+\\s+|\\S+\\s+))?(?:head|tail|cat|dd|od|xxd|hexdump)\\b[^;&|<>\'"`$]*?)?(?<![<>0-9&])<\\s*)/dev/tcp/[^\\s;|&\'"]*)|(?:/dev/tcp/(?!(?:[A-Za-z0-9._-]+/\\d{1,5})(?=[\\s;|&\'")\\r\\n]|$)(?!(?:(?!\\|\\||&&)[^\\r\\n;])*(?:\\|\\s*(?:sudo\\s+|env\\s+)*(?:[^\\s;|&\'"]*[/\\\\])?(?:sh|bash|zsh|dash|ksh|csh|tcsh|fish|pwsh|powershell|cmd|source|eval|exec|python3?|py|node|bun|deno|tsx|perl|ruby|php|lua|tee)\\b|(?<!>)>(?:>(?!\\s*[\'"]?/dev/null[\'"]?(?=[\\s;|&\'")\\r\\n]|$))|(?![>&]|\\s*[\'"]?/dev/null[\'"]?(?=[\\s;|&\'")\\r\\n]|$))|&(?![0-9]+\\b|\\s*[\'"]?/dev/null[\'"]?(?=[\\s;|&\'")\\r\\n]|$))))))[^\\s;|&\'"]*)',
       case_sensitive: false,
     },
     action: 'block',
@@ -248,8 +248,8 @@ export const RECOMMENDED_RULES: RuleConfig[] = [
     target: 'command',
     match: {
       regex:
-        '(?:\\b(?:cat|type|Get-Content|gc|head|tail|less|more|grep|Select-String|awk)\\b|\\bsed\\b(?![^;&|\\r\\n]*\\s-i\\b))[^;&|\\r\\n]*\\.env(?!\\.(?:example|sample|template)\\b)',
-      case_sensitive: false,
+        '(?:\\b(?:[Cc][Aa][Tt]|[Tt][Yy][Pp][Ee]|[Gg][Ee][Tt]-[Cc][Oo][Nn][Tt][Ee][Nn][Tt]|[Gg][Cc]|[Hh][Ee][Aa][Dd]|[Tt][Aa][Ii][Ll]|[Ll][Ee][Ss][Ss]|[Mm][Oo][Rr][Ee]|[Aa][Ww][Kk])\\b|\\b[Ss][Ee][Dd]\\b(?![^;&|\\r\\n]*\\s-[Ii]\\b))[^;&|\\r\\n]*\\.[Ee][Nn][Vv](?!\\.(?:[Ee][Xx][Aa][Mm][Pp][Ll][Ee]|[Ss][Aa][Mm][Pp][Ll][Ee]|[Tt][Ee][Mm][Pp][Ll][Aa][Tt][Ee])\\b)|(?:(?<!(?<!\\|)\\|(?!\\|)\\s*)\\b(?:[Gg][Rr][Ee][Pp]|[Ee][Gg][Rr][Ee][Pp]|[Ff][Gg][Rr][Ee][Pp]|[Rr][Gg]|[Ss][Ee][Ll][Ee][Cc][Tt]-[Ss][Tt][Rr][Ii][Nn][Gg])\\b[^;&|\\r\\n]*\\.[Ee][Nn][Vv](?!\\.(?:[Ee][Xx][Aa][Mm][Pp][Ll][Ee]|[Ss][Aa][Mm][Pp][Ll][Ee]|[Tt][Ee][Mm][Pp][Ll][Aa][Tt][Ee])\\b))|(?:(?<=(?<!\\|)\\|(?!\\|)\\s*)\\b(?:[Gg][Rr][Ee][Pp]|[Ee][Gg][Rr][Ee][Pp]|[Ff][Gg][Rr][Ee][Pp]|[Rr][Gg]|[Ss][Ee][Ll][Ee][Cc][Tt]-[Ss][Tt][Rr][Ii][Nn][Gg])\\b(?!(?:\\s+(?:-(?![A-Za-z0-9]*f|[A-Za-z0-9]*e.|[Pp][Aa][Tt][Hh]\\b|[Ll][Ii][Tt][Ee][Rr][Aa][Ll][Pp][Aa][Tt][Hh]\\b)[A-Za-z0-9]+|--(?!(?:file|regexp)\\b)[A-Za-z0-9-]+))*\\s+(?:"[^"\\r\\n]*"|\'[^\'\\r\\n]*\'|(?!--?[A-Za-z])[^\\s;|&\'"]+)\\s*(?:\\d*>&\\d+|\\d*>\\s*/dev/null)?\\s*(?:$|[;&|\\r\\n)]))[^;&|\\r\\n]*\\.[Ee][Nn][Vv](?!\\.(?:[Ee][Xx][Aa][Mm][Pp][Ll][Ee]|[Ss][Aa][Mm][Pp][Ll][Ee]|[Tt][Ee][Mm][Pp][Ll][Aa][Tt][Ee])\\b))',
+      case_sensitive: true,
     },
     action: 'warn',
     message: 'Shell command attempts to read a .env file.',
@@ -530,8 +530,8 @@ const DEFAULT_CONFIG_OBJECT: HookGuardConfig = {
     enabled: true,
     max_step_tokens: 30000,
     spike_action: 'warn',
-    zero_progress_call_threshold: 15,
-    zero_progress_token_threshold: 80000,
+    zero_progress_call_threshold: 80,
+    zero_progress_token_threshold: 2000000,
     misuse_action: 'warn',
     warn_cooldown_calls: 15,
   },

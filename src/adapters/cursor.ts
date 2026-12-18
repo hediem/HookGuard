@@ -2,6 +2,7 @@ import {
   extractPayloadSessionTitle,
   extractToolOutputPreview,
   pickString,
+  requiresInteractiveApproval,
   serializeBounded,
   type ActionType,
   type EvaluationResult,
@@ -151,19 +152,29 @@ export const cursorAdapter: HookAdapter = {
     };
   },
 
-  formatPreToolResponse(result: EvaluationResult): Record<string, unknown> {
+  formatPreToolResponse(result: EvaluationResult, advisory?: string): Record<string, unknown> {
+    const interactiveWarn = requiresInteractiveApproval(result);
     const permission =
       result.decision === 'block'
         ? 'deny'
-        : result.decision === 'warn'
+        : interactiveWarn
           ? 'ask'
           : 'allow';
 
     const response: Record<string, unknown> = { permission };
-    if (result.reason) {
+    if (result.reason && permission !== 'allow') {
       const msg = `[HookGuard] ${result.reason}`;
       response.user_message = msg;
       response.agent_message = msg;
+    } else if (permission === 'allow') {
+      const warnNote =
+        result.decision === 'warn' && result.reason
+          ? `[HookGuard Warning] ${result.reason}`
+          : undefined;
+      const combinedAdvisory = [warnNote, advisory].filter(Boolean).join('\n\n');
+      if (combinedAdvisory) {
+        response.agent_message = combinedAdvisory;
+      }
     }
     return response;
   },

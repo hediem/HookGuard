@@ -3,6 +3,7 @@ import {
   detectSubagentInfo,
   extractPayloadSessionTitle,
   extractToolOutputPreview,
+  requiresInteractiveApproval,
   sanitizeSessionTitle,
   type EvaluationResult,
   type HookAdapter,
@@ -97,15 +98,16 @@ export const antigravityAdapter: HookAdapter = {
   },
 
   formatPreToolResponse(result: EvaluationResult): Record<string, unknown> {
+    const interactiveWarn = requiresInteractiveApproval(result);
     const decision =
       result.decision === 'block'
         ? 'deny'
-        : result.decision === 'warn'
+        : interactiveWarn
           ? 'force_ask'
           : 'allow';
 
     const response: Record<string, unknown> = { decision };
-    if (result.reason) {
+    if (result.reason && decision !== 'allow') {
       response.reason = `[HookGuard] ${result.reason}`;
     }
     return response;

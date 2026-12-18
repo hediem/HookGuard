@@ -11,7 +11,14 @@ import {
 import type { TokenCostEstimate } from '../engine/budget.js';
 import type { ActiveInFlightCommand } from '../engine/concurrency.js';
 import { computeTargetHash, type HistoricalToolEvent } from '../engine/loop-detector.js';
-import { resolveProjectId } from '../utils/project.js';
+import {
+  formatProjectDisplayName,
+  isDefaultAgentConfigDir,
+  normalizeWindowsDriveLetter,
+  resolveProjectId,
+} from '../utils/project.js';
+
+export const ACTIVE_SESSION_WINDOW_MS = 30 * 60 * 1000;
 
 export interface SessionRecord {
   id: string;
@@ -175,8 +182,35 @@ function toContainsLike(raw: string): string {
 function extractProjectName(workspacePath?: string | null): string | null {
   const cleaned = (workspacePath ?? '').trim().replace(/[\\/]+$/, '');
   if (!cleaned) return null;
-  const parts = cleaned.split(/[\\/]/).filter(Boolean);
-  return parts[parts.length - 1] ?? cleaned;
+  return formatProjectDisplayName(cleaned);
+}
+
+function computeUpgradedSessionPaths(
+  existing: { workspace_path: string; project_id: string | null },
+  incomingCwd: string,
+  incomingProjectId: string,
+): { workspacePath: string; projectId: string } {
+  const normalizedCwd = normalizeWindowsDriveLetter(incomingCwd);
+  const normalizedProj = normalizeWindowsDriveLetter(incomingProjectId);
+  const existingWs = normalizeWindowsDriveLetter(existing.workspace_path);
+  const existingProj = existing.project_id
+    ? normalizeWindowsDriveLetter(existing.project_id)
+    : null;
+
+  const existingIsGlobal = isDefaultAgentConfigDir(existingProj ?? existingWs);
+  const incomingIsRealProject =
+    Boolean(normalizedProj && normalizedProj !== 'unknown') &&
+    !isDefaultAgentConfigDir(normalizedProj) &&
+    !isDefaultAgentConfigDir(normalizedCwd);
+
+  if (existingIsGlobal && incomingIsRealProject) {
+    return { workspacePath: normalizedCwd, projectId: normalizedProj };
+  }
+
+  return {
+    workspacePath: existingWs,
+    projectId: existingProj ?? normalizedProj,
+  };
 }
 
 function appendProjectFilterCondition(
@@ -187,6 +221,29 @@ function appendProjectFilterCondition(
 ): void {
   const trimmed = project.trim();
   if (!trimmed || trimmed === 'all') return;
+
+  if (trimmed === '(global)') {
+    const normExpr = `LOWER(REPLACE(RTRIM(RTRIM(COALESCE(${alias}.project_id, ${alias}.workspace_path), '/'), '\\'), '\\', '/'))`;
+    conditions.push(
+      `(
+        ${normExpr} LIKE '%/.gemini'
+        OR ${normExpr} LIKE '%/.gemini/config'
+        OR ${normExpr} LIKE '%/.gemini/antigravity'
+        OR ${normExpr} LIKE '%/.gemini/antigravity/brain/%'
+        OR ${normExpr} LIKE '%/.claude'
+        OR ${normExpr} LIKE '%/.codex'
+        OR ${normExpr} LIKE '%/.cursor'
+        OR ${normExpr} LIKE '%/.hookguard'
+        OR ${normExpr} LIKE '%/.opencode'
+        OR ${normExpr} LIKE '%/.config/opencode'
+        OR ${normExpr} LIKE '%/.windsurf'
+        OR ${normExpr} LIKE '%/.codeium/windsurf'
+        OR ${normExpr} LIKE '%/.cline'
+      )`,
+    );
+    return;
+  }
+
   const escaped = escapeSqlLike(trimmed);
   const slashSuffix = `%/${escaped}`;
   const backslashSuffix = `%\\\\${escaped}`;
@@ -223,7 +280,9 @@ export class HookGuardRepository {
       .all() as Array<{ workspace_path: string; project_id: string | null }>;
     const projSet = new Set<string>();
     for (const row of projRows) {
-      const name = extractProjectName(row.workspace_path) ?? extractProjectName(row.project_id);
+      const name =
+        extractProjectName(row.project_id ?? row.workspace_path) ??
+        extractProjectName(row.workspace_path);
       if (name) projSet.add(name);
     }
 
@@ -248,10 +307,12 @@ export class HookGuardRepository {
       agent?: string;
       status?: string;
       matchingSessionIds?: string[];
+      now?: number;
     } = {},
   ): PaginatedSessionsResult {
     const limit = Math.min(500, Math.max(1, Math.trunc(options.limit ?? 25)));
     const offset = Math.max(0, Math.trunc(options.offset ?? 0));
+    const activeCutoff = (options.now ?? Date.now()) - ACTIVE_SESSION_WINDOW_MS;
     const conditions: string[] = [];
     const params: Array<string | number> = [];
 
@@ -260,8 +321,16 @@ export class HookGuardRepository {
       params.push(options.agent);
     }
     if (options.status && options.status !== 'all') {
-      conditions.push('s.status = ?');
-      params.push(options.status);
+      if (options.status === 'active') {
+        conditions.push("s.status IN ('active', 'budget_warned') AND s.updated_at >= ?");
+        params.push(activeCutoff);
+      } else if (options.status === 'idle') {
+        conditions.push("s.status IN ('active', 'budget_warned') AND s.updated_at < ?");
+        params.push(activeCutoff);
+      } else {
+        conditions.push('s.status = ?');
+        params.push(options.status);
+      }
     }
     if (options.project && options.project !== 'all') {
       appendProjectFilterCondition('s', options.project, conditions, params);
@@ -772,7 +841,7 @@ export class HookGuardRepository {
             event.sessionId,
             sessionTitle,
             event.agent,
-            event.cwd,
+            normalizeWindowsDriveLetter(event.cwd),
             projectId,
             event.modelName ?? null,
             initialStatus,
@@ -822,12 +891,15 @@ export class HookGuardRepository {
             ? contextState.lastCompactMarker
             : (existing.last_compact_marker ?? null);
 
+        const upgradedPaths = computeUpgradedSessionPaths(existing, event.cwd, projectId);
+
         this.db
           .prepare(`
             UPDATE sessions
             SET
               ${titleUpdateSql}
-              project_id = COALESCE(project_id, ?),
+              workspace_path = ?,
+              project_id = ?,
               model_name = COALESCE(?, model_name),
               status = ?,
               total_calls = total_calls + 1,
@@ -851,7 +923,8 @@ export class HookGuardRepository {
           `)
           .run(
             sessionTitle,
-            projectId,
+            upgradedPaths.workspacePath,
+            upgradedPaths.projectId,
             event.modelName ?? null,
             nextStatus,
             blockedInc,
@@ -962,7 +1035,7 @@ export class HookGuardRepository {
             event.sessionId,
             sessionTitle,
             event.agent,
-            event.cwd,
+            normalizeWindowsDriveLetter(event.cwd),
             projectId,
             event.modelName ?? null,
             costEstimate.inputTokens,
@@ -1004,12 +1077,15 @@ export class HookGuardRepository {
             ? contextState.lastCompactMarker
             : (existing.last_compact_marker ?? null);
 
+        const upgradedPaths = computeUpgradedSessionPaths(existing, event.cwd, projectId);
+
         this.db
           .prepare(`
             UPDATE sessions
             SET
               ${titleUpdateSql}
-              project_id = COALESCE(project_id, ?),
+              workspace_path = ?,
+              project_id = ?,
               estimated_input_tokens = ?,
               estimated_cached_tokens = ?,
               estimated_output_tokens = ?,
@@ -1028,7 +1104,8 @@ export class HookGuardRepository {
           `)
           .run(
             sessionTitle,
-            projectId,
+            upgradedPaths.workspacePath,
+            upgradedPaths.projectId,
             costEstimate.inputTokens,
             costEstimate.cachedInputTokens,
             costEstimate.outputTokens,
@@ -1064,12 +1141,15 @@ export class HookGuardRepository {
             ? contextState.lastCompactMarker
             : (existing.last_compact_marker ?? null);
 
+        const upgradedPaths = computeUpgradedSessionPaths(existing, event.cwd, projectId);
+
         this.db
           .prepare(`
             UPDATE sessions
             SET
               ${titleUpdateSql}
-              project_id = COALESCE(project_id, ?),
+              workspace_path = ?,
+              project_id = ?,
               estimated_input_tokens = estimated_input_tokens + ?,
               estimated_cached_tokens = estimated_cached_tokens + ?,
               estimated_output_tokens = estimated_output_tokens + ?,
@@ -1088,7 +1168,8 @@ export class HookGuardRepository {
           `)
           .run(
             sessionTitle,
-            projectId,
+            upgradedPaths.workspacePath,
+            upgradedPaths.projectId,
             costEstimate.inputTokens,
             costEstimate.cachedInputTokens,
             costEstimate.outputTokens,
@@ -1248,7 +1329,7 @@ export class HookGuardRepository {
             options.sessionId,
             sessionTitle,
             options.agent,
-            options.cwd,
+            normalizeWindowsDriveLetter(options.cwd),
             projectId,
             options.modelName ?? null,
             options.budgetLimitUsd,
@@ -1268,12 +1349,15 @@ export class HookGuardRepository {
             ? 'title = ?,'
             : "title = CASE WHEN title IS NULL OR title = '' THEN COALESCE(?, title) ELSE title END,";
 
+        const upgradedPaths = computeUpgradedSessionPaths(existing, options.cwd, projectId);
+
         this.db
           .prepare(`
             UPDATE sessions
             SET
               ${titleUpdateSql}
-              project_id = COALESCE(project_id, ?),
+              workspace_path = ?,
+              project_id = ?,
               model_name = COALESCE(?, model_name),
               active_context_tokens = ?,
               compact_count = ?,
@@ -1287,7 +1371,8 @@ export class HookGuardRepository {
           `)
           .run(
             sessionTitle,
-            projectId,
+            upgradedPaths.workspacePath,
+            upgradedPaths.projectId,
             options.modelName ?? null,
             options.contextState.activeContextTokens,
             options.contextState.compactCount,
@@ -1536,15 +1621,16 @@ export class HookGuardRepository {
     }
   }
 
-  listProjectRollups(limit = 20): ProjectRollup[] {
-    return this.listProjectRollupsPaginated({ limit, offset: 0 }).projects;
+  listProjectRollups(limit = 20, now?: number): ProjectRollup[] {
+    return this.listProjectRollupsPaginated({ limit, offset: 0, now }).projects;
   }
 
   listProjectRollupsPaginated(
-    options: { limit?: number; offset?: number } = {},
+    options: { limit?: number; offset?: number; now?: number } = {},
   ): PaginatedProjectsResult {
     const limit = Math.min(200, Math.max(1, Math.trunc(options.limit ?? 20)));
     const offset = Math.max(0, Math.trunc(options.offset ?? 0));
+    const activeCutoff = (options.now ?? Date.now()) - ACTIVE_SESSION_WINDOW_MS;
 
     const countRow = this.db
       .prepare('SELECT COUNT(DISTINCT COALESCE(project_id, workspace_path)) AS cnt FROM sessions')
@@ -1555,7 +1641,7 @@ export class HookGuardRepository {
         SELECT
           COALESCE(project_id, workspace_path) as proj_id,
           COUNT(*) as lane_count,
-          SUM(CASE WHEN status IN ('active', 'budget_warned') THEN 1 ELSE 0 END) as active_lanes,
+          SUM(CASE WHEN status IN ('active', 'budget_warned') AND updated_at >= ? THEN 1 ELSE 0 END) as active_lanes,
           COALESCE(SUM(total_calls), 0) as total_calls,
           COALESCE(SUM(blocked_calls), 0) as blocked_calls,
           COALESCE(SUM(loop_alerts), 0) as loop_alerts,
@@ -1569,7 +1655,7 @@ export class HookGuardRepository {
         ORDER BY last_updated_at DESC
         LIMIT ? OFFSET ?
       `)
-      .all(limit, offset) as Array<{
+      .all(activeCutoff, limit, offset) as Array<{
       proj_id: string;
       lane_count: number;
       active_lanes: number | null;
@@ -1605,12 +1691,13 @@ export class HookGuardRepository {
     };
   }
 
-  getOverviewStats(): OverviewStats {
+  getOverviewStats(now: number = Date.now()): OverviewStats {
+    const activeCutoff = now - ACTIVE_SESSION_WINDOW_MS;
     const sessionStats = this.db
       .prepare(`
         SELECT
           COUNT(*) as total_sessions,
-          SUM(CASE WHEN status IN ('active', 'budget_warned') THEN 1 ELSE 0 END) as active_sessions,
+          SUM(CASE WHEN status IN ('active', 'budget_warned') AND updated_at >= ? THEN 1 ELSE 0 END) as active_sessions,
           COALESCE(SUM(total_calls), 0) as total_calls,
           COALESCE(SUM(blocked_calls), 0) as blocked_calls,
           COALESCE(SUM(warned_calls), 0) as warned_calls,
@@ -1618,7 +1705,7 @@ export class HookGuardRepository {
           COALESCE(SUM(estimated_cost_usd), 0.0) as total_cost_usd
         FROM sessions
       `)
-      .get() as {
+      .get(activeCutoff) as {
       total_sessions: number;
       active_sessions: number | null;
       total_calls: number;

@@ -150,7 +150,7 @@ const GUIDE_TOPICS: GuideTopic[] = [
       'Stops agents from burning tokens in failing retry loops, file thrashing, or runaway autonomous turns.',
     bullets: [
       'Catches consecutive failing commands (default 3), ping-pong command loops without file edits, and rapid single-file thrashing.',
-      'Zero-Progress Token Misuse flags 15+ read/search calls burning 80K+ tokens with zero code edits.',
+      'Zero-Progress Token Misuse flags 80+ read/search calls burning 2M+ tokens with zero code edits.',
       'Supports per-session (session_limit_usd), daily (daily_limit_usd), project-wide (project_limit_usd), and operational turn caps (max_calls_per_session).',
     ],
     targetTab: { tab: 'alerts', label: 'Inspect Alerts & Loops' },
@@ -240,7 +240,7 @@ export const GuideDrawer: React.FC<GuideDrawerProps> = ({ open, onClose, onNavig
                   HookGuard Interactive Quick Guide
                 </h2>
                 <span className="rounded border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300">
-                  v0.5.3
+                  v0.5.4
                 </span>
               </div>
               <p className="mt-0.5 text-xs text-zinc-400">
