@@ -22,7 +22,10 @@ import { parseConfigYaml } from '../config/yaml-parser.js';
 import { evaluateContextAdvisor } from '../engine/context-advisor.js';
 import { evaluateHookEvent } from '../engine/evaluator.js';
 import { getCandidateFilePaths, resolveCanonicalPath } from '../engine/rules.js';
-import { parseActiveContextFromJsonl } from '../engine/usage-ingestor.js';
+import {
+  parseActiveContextFromJsonl,
+  resolveSafeTranscriptPath,
+} from '../engine/usage-ingestor.js';
 import { openDatabase, resolveDatabasePath } from '../storage/db.js';
 import {
   HookGuardRepository,
@@ -466,7 +469,7 @@ const MAX_TRACKED_TRANSCRIPTS = 10;
 
 function resolveSessionTranscriptPath(session: SessionRecord): string | null {
   if (session.transcript_path && session.transcript_path.trim()) {
-    return session.transcript_path.trim();
+    return resolveSafeTranscriptPath(session.transcript_path);
   }
   if (session.agent === 'antigravity') {
     return resolveAntigravityTranscriptPath(session.id);

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { sanitizeSessionTitle } from '../adapters/types.js';
+import { resolveSafeTranscriptPath } from '../engine/usage-ingestor.js';
 
 export function resolveAntigravitySummariesDbPath(explicitPath?: string): string | null {
   if (explicitPath) return explicitPath;
@@ -43,11 +44,7 @@ export function resolveAntigravityTranscriptPath(conversationId: string): string
     'logs',
     'transcript.jsonl',
   );
-  try {
-    return fs.existsSync(candidate) ? candidate : null;
-  } catch {
-    return null;
-  }
+  return resolveSafeTranscriptPath(candidate);
 }
 
 export interface AntigravitySessionMetadata {

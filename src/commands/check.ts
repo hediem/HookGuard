@@ -10,6 +10,7 @@ import { computeTargetHash } from '../engine/loop-detector.js';
 import {
   parseActiveContextFromJsonl,
   parseSessionTitleFromJsonl,
+  resolveEffectiveSessionTranscriptPath,
 } from '../engine/usage-ingestor.js';
 import { openDatabase } from '../storage/db.js';
 import { HookGuardRepository } from '../storage/repository.js';
@@ -68,6 +69,10 @@ export async function runCheckCommand(options: CheckCommandOptions = {}): Promis
   try {
     const repo = new HookGuardRepository(db);
     const session = repo.getSession(event.sessionId);
+    event.transcriptPath = resolveEffectiveSessionTranscriptPath(
+      event.transcriptPath,
+      session?.transcript_path,
+    );
     if (event.agent === 'antigravity' && (!session || !session.title || session.total_calls <= 3)) {
       const agInfo = lookupAntigravitySessionInfo(event.sessionId);
       if (agInfo?.title) {

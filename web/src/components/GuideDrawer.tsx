@@ -240,7 +240,7 @@ export const GuideDrawer: React.FC<GuideDrawerProps> = ({ open, onClose, onNavig
                   HookGuard Interactive Quick Guide
                 </h2>
                 <span className="rounded border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300">
-                  v0.5.4
+                  v0.5.5
                 </span>
               </div>
               <p className="mt-0.5 text-xs text-zinc-400">

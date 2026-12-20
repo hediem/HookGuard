@@ -10,7 +10,7 @@ export const CONFIG_FILENAMES = ['hookguard.yaml', 'hookguard.yml'];
  * Bump whenever HookGuardConfigSchema defaults or structure change so stale
  * cached configs are automatically invalidated after an upgrade.
  */
-const CONFIG_CACHE_VERSION = 4;
+const CONFIG_CACHE_VERSION = 5;
 const MAX_CONFIG_CACHE_ENTRIES = 16;
 
 export interface ConfigCacheSource {

@@ -915,7 +915,7 @@ export class HookGuardRepository {
               compact_count = ?,
               last_compact_warn_tokens = ?,
               last_compact_marker = ?,
-              transcript_path = COALESCE(?, transcript_path),
+              transcript_path = COALESCE(transcript_path, ?),
               is_subagent = CASE WHEN ? = 1 THEN 1 ELSE COALESCE(is_subagent, 0) END,
               parent_session_id = COALESCE(?, parent_session_id),
               updated_at = ?
@@ -1094,7 +1094,7 @@ export class HookGuardRepository {
               compact_count = ?,
               last_compact_warn_tokens = ?,
               last_compact_marker = ?,
-              transcript_path = COALESCE(?, transcript_path),
+              transcript_path = COALESCE(transcript_path, ?),
               is_subagent = CASE WHEN ? = 1 THEN 1 ELSE COALESCE(is_subagent, 0) END,
               parent_session_id = COALESCE(?, parent_session_id),
               usage_source = 'exact',
@@ -1158,7 +1158,7 @@ export class HookGuardRepository {
               compact_count = ?,
               last_compact_warn_tokens = ?,
               last_compact_marker = ?,
-              transcript_path = COALESCE(?, transcript_path),
+              transcript_path = COALESCE(transcript_path, ?),
               is_subagent = CASE WHEN ? = 1 THEN 1 ELSE COALESCE(is_subagent, 0) END,
               parent_session_id = COALESCE(?, parent_session_id),
               usage_source = CASE WHEN ? IS NOT NULL THEN 'exact' ELSE usage_source END,
@@ -1363,7 +1363,7 @@ export class HookGuardRepository {
               compact_count = ?,
               last_compact_warn_tokens = ?,
               last_compact_marker = ?,
-              transcript_path = COALESCE(?, transcript_path),
+              transcript_path = COALESCE(transcript_path, ?),
               is_subagent = CASE WHEN ? = 1 THEN 1 ELSE COALESCE(is_subagent, 0) END,
               parent_session_id = COALESCE(?, parent_session_id),
               updated_at = ?
@@ -1425,7 +1425,7 @@ export class HookGuardRepository {
           compact_count = ?,
           last_compact_warn_tokens = ?,
           last_compact_marker = ?,
-          transcript_path = COALESCE(?, transcript_path)
+          transcript_path = COALESCE(transcript_path, ?)
         WHERE id = ?
       `)
       .run(

@@ -12,7 +12,8 @@ import {
   computeExactUsageDelta,
   parseActiveContextFromJsonl,
   parseSessionTitleFromJsonl,
-  parseSessionUsageFromJsonl,
+  parseSessionUsageWithBaselineFromJsonl,
+  resolveEffectiveSessionTranscriptPath,
   type UsageWatermark,
 } from '../engine/usage-ingestor.js';
 import { openDatabase } from '../storage/db.js';
@@ -53,6 +54,10 @@ export async function runLogCommand(options: LogCommandOptions = {}): Promise<vo
   try {
     const repo = new HookGuardRepository(db);
     const existingSession = repo.getSession(event.sessionId);
+    event.transcriptPath = resolveEffectiveSessionTranscriptPath(
+      event.transcriptPath,
+      existingSession?.transcript_path,
+    );
     if (
       event.agent === 'antigravity' &&
       (!existingSession || !existingSession.title || existingSession.total_calls <= 3)
@@ -103,9 +108,17 @@ export async function runLogCommand(options: LogCommandOptions = {}): Promise<vo
           prevWatermark = undefined;
         }
       }
-      const snapshot = parseSessionUsageFromJsonl(event.transcriptPath, prevWatermark);
-      if (snapshot) {
-        const deltaResult = computeExactUsageDelta(snapshot, prevWatermark, config.budget);
+      const attachTimestampMs = existingSession?.started_at ?? event.timestamp;
+      const parsedUsage = parseSessionUsageWithBaselineFromJsonl(event.transcriptPath, {
+        prevWatermark,
+        attachTimestampMs,
+      });
+      if (parsedUsage) {
+        const deltaResult = computeExactUsageDelta(
+          parsedUsage.snapshot,
+          prevWatermark ?? parsedUsage.preAttachBaseline,
+          config.budget,
+        );
         costEstimate = deltaResult.delta;
         exactUsage = {
           watermarkJson: JSON.stringify(deltaResult.watermark),

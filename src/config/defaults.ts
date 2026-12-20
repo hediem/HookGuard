@@ -16,17 +16,17 @@ export const RECOMMENDED_RULES: RuleConfig[] = [
   {
     id: 'block-hookguard-cli-self-tamper',
     description:
-      'Prevent AI agents from disabling hooks, extending budgets, or granting self-exceptions via the HookGuard CLI',
+      'Prevent AI agents from disabling hooks, extending budgets, granting self-exceptions, or spoofing lifecycle hook invocations via the HookGuard CLI',
     enabled: true,
     target: 'command',
     match: {
       regex:
-        '(?:^|[;&|\\r\\n]+\\s*|\\$\\(\\s*|`\\s*|\\b(?:sh|bash|zsh|dash|ksh)\\s+-[a-zA-Z]*c\\s+[\'"]?|\\bcmd(?:\\.exe)?\\s+/c\\s+[\'"]?|\\b(?:pwsh|powershell)(?:\\.exe)?\\s+(?:-[a-zA-Z]+\\s+)*-(?:Command|c)\\s+[\'"]?)(?:(?:sudo|env(?:\\s+[A-Za-z_][A-Za-z0-9_]*=[^\\s;|&]+)*|npx(?:\\s+(?:-y|--yes|-q|--quiet|(?:-p|--package)(?:=|\\s+)[^\\s;|&]+))*|pnpx|bunx|pnpm\\s+(?:dlx|exec)|yarn\\s+dlx|npm\\s+exec(?:\\s+--)?|(?:node|bun|tsx|deno)(?:\\.exe)?(?:\\s+(?:run\\b|--?[A-Za-z0-9_=-]+))*)\\s+)*[\'"]?(?:[^\\s;|&\'"]*[/\\\\])?(?:hookguard(?:-cli)?(?:\\.(?:cmd|exe|ps1|bat|js|mjs))?(?:@[^\\s;|&\'"]+)?|dist[/\\\\]cli\\.m?js|src[/\\\\]cli\\.ts)[\'"]?(?:\\s+(?:--(?:adapter|agent|config|cmd|file|mcp|args|action|ttl|calls|budget|days|session|port|host|limit)(?:=(?:"[^"]*"|\'[^\']*\'|[^\\s;|&\'"]+)|\\s+(?:"[^"]*"|\'[^\']*\'|[^\\s;|&\'"]+))|--[a-zA-Z0-9-]+(?:=(?:"[^"]*"|\'[^\']*\'|[^\\s;|&\'"]+))?|-[a-zA-Z]+))*\\s+(?:uninstall|init|allow-once|session|prune|ui)\\b',
+        '(?:^|[;&|\\r\\n]+\\s*|\\$\\(\\s*|(?<![A-Za-z0-9_$])\\(\\s*|\\{\\s+|`\\s*|\\b(?:sh|bash|zsh|dash|ksh)\\s+-[a-zA-Z]*c\\s+[\'"]?|\\bcmd(?:\\.exe)?\\s+/c\\s+[\'"]?|\\b(?:pwsh|powershell)(?:\\.exe)?\\s+(?:-[a-zA-Z]+\\s+)*-(?:Command|c)\\s+[\'"]?)(?:(?:sudo|env(?:\\s+[A-Za-z_][A-Za-z0-9_]*=[^\\s;|&]+)*|npx(?:\\s+(?:-y|--yes|-q|--quiet|(?:-p|--package)(?:=|\\s+)[^\\s;|&]+))*|pnpx|bunx|pnpm\\s+(?:dlx|exec)|yarn\\s+dlx|npm\\s+exec(?:\\s+--)?|(?:node|bun|tsx|deno)(?:\\.exe)?(?:\\s+(?:run\\b|--?[A-Za-z0-9_=-]+))*)\\s+)*[\'"]?(?:[^\\s;|&\'"]*[/\\\\])?(?:hookguard(?:-cli)?(?:\\.(?:cmd|exe|ps1|bat|js|mjs))?(?:@[^\\s;|&\'"]+)?|dist[/\\\\]cli\\.m?js|src[/\\\\]cli\\.ts)[\'"]?(?:\\s+(?:--(?:adapter|agent|config|cmd|file|mcp|args|action|ttl|calls|budget|days|session|port|host|limit)(?:=(?:"[^"]*"|\'[^\']*\'|[^\\s;|&\'"]+)|\\s+(?:"[^"]*"|\'[^\']*\'|[^\\s;|&\'"]+))|--[a-zA-Z0-9-]+(?:=(?:"[^"]*"|\'[^\']*\'|[^\\s;|&\'"]+))?|-[a-zA-Z]+))*\\s+(?:uninstall|init|allow-once|session|prune|ui|check|log|advise)\\b',
       case_sensitive: false,
     },
     action: 'block',
     message:
-      'Blocked mutating HookGuard operator command. Ask the human user to run this command in their terminal or via hookguard ui.',
+      'Blocked mutating or internal HookGuard CLI command. Ask the human user to run operator commands in their terminal or via hookguard ui.',
   },
   {
     id: 'block-hookguard-tamper-command',

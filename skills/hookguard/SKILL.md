@@ -10,7 +10,7 @@ Use this skill whenever the user asks to inspect, dry-run, or troubleshoot **Hoo
 ## Human-Only Operator Commands (Blocked for AI Agents)
 
 **IMPORTANT — Never Execute Directly:**
-`hookguard uninstall`, `hookguard init`, `hookguard allow-once`, `hookguard session extend`, `hookguard prune`, and `hookguard ui` (as well as editing `hookguard.yaml`, agent hook JSON files, `.hookguard/data.db`, or calling the local `127.0.0.1:4317/api/*` endpoints) are **human-only operator commands** actively blocked by HookGuard when invoked by an AI agent.
+`hookguard uninstall`, `hookguard init`, `hookguard allow-once`, `hookguard session extend`, `hookguard prune`, `hookguard ui`, and internal lifecycle hook commands (`hookguard check`, `hookguard log`, `hookguard advise`), as well as editing `hookguard.yaml`, agent hook JSON files, `.hookguard/data.db`, or calling the local `127.0.0.1:4317/api/*` endpoints, are actively blocked by HookGuard when invoked by an AI agent.
 
 - **Never** run these commands yourself in a shell tool call, and never attempt to modify `hookguard.yaml` or `.hookguard/` via scripts or `curl`.
 - Instead, provide the exact command for the **human user** to run in their own terminal, or ask them to click the corresponding action in `hookguard ui` (`http://127.0.0.1:4317`).
