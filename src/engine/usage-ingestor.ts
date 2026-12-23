@@ -52,7 +52,7 @@ export const MAX_INITIAL_SCAN_BYTES = 64 * 1024 * 1024;
 
 const MAX_READ_BYTES = 4 * 1024 * 1024;
 const MAX_CONTEXT_TAIL_BYTES = 256 * 1024;
-const MAX_TITLE_HEAD_BYTES = 32 * 1024;
+const MAX_TITLE_HEAD_BYTES = 128 * 1024;
 const MAX_STREAM_LINE_BYTES = 8 * 1024 * 1024;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -332,6 +332,15 @@ export function parseSessionTitleFromJsonl(filePath: string): string | undefined
       continue;
     }
     if (!isRecord(entry)) continue;
+
+    // Skip synthetic/meta Claude Code entries when searching for the user's real session title
+    if (
+      entry.isMeta === true ||
+      entry.type === 'file-history-snapshot' ||
+      entry.type === 'progress'
+    ) {
+      continue;
+    }
 
     // 1. Explicit summary / title entry (Claude Code `{"type":"summary","summary":"..."}`)
     if (typeof entry.summary === 'string') {

@@ -403,9 +403,14 @@ export function sanitizeSessionTitle(
     text = userReqMatch[1];
   }
 
-  // Strip common IDE/system metadata wrapper blocks if present
+  // Strip common IDE/system metadata wrapper blocks, ANSI escape sequences, and ASCII control chars
   text = text
     .replace(/<(?:system-reminder|ide_opened_file|ide_selection|ADDITIONAL_METADATA|CONTEXT_SUMMARY|environment_context)>[\s\S]*?<\/(?:system-reminder|ide_opened_file|ide_selection|ADDITIONAL_METADATA|CONTEXT_SUMMARY|environment_context)>/gi, ' ')
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, '')
+    .replace(/\u001b[@-Z\\-_]/g, '')
+    .replace(/[\t\r\n]+/g, ' ')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 

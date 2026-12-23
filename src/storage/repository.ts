@@ -213,6 +213,25 @@ function computeUpgradedSessionPaths(
   };
 }
 
+function buildGlobalAgentProjectSqlPredicate(sqlExpr: string): string {
+  const normExpr = `LOWER(REPLACE(RTRIM(RTRIM(${sqlExpr}, '/'), '\\'), '\\', '/'))`;
+  return `(
+    ${normExpr} LIKE '%/.gemini'
+    OR ${normExpr} LIKE '%/.gemini/config'
+    OR ${normExpr} LIKE '%/.gemini/antigravity'
+    OR ${normExpr} LIKE '%/.gemini/antigravity/brain/%'
+    OR ${normExpr} LIKE '%/.claude'
+    OR ${normExpr} LIKE '%/.codex'
+    OR ${normExpr} LIKE '%/.cursor'
+    OR ${normExpr} LIKE '%/.hookguard'
+    OR ${normExpr} LIKE '%/.opencode'
+    OR ${normExpr} LIKE '%/.config/opencode'
+    OR ${normExpr} LIKE '%/.windsurf'
+    OR ${normExpr} LIKE '%/.codeium/windsurf'
+    OR ${normExpr} LIKE '%/.cline'
+  )`;
+}
+
 function appendProjectFilterCondition(
   alias: string,
   project: string,
@@ -223,23 +242,8 @@ function appendProjectFilterCondition(
   if (!trimmed || trimmed === 'all') return;
 
   if (trimmed === '(global)') {
-    const normExpr = `LOWER(REPLACE(RTRIM(RTRIM(COALESCE(${alias}.project_id, ${alias}.workspace_path), '/'), '\\'), '\\', '/'))`;
     conditions.push(
-      `(
-        ${normExpr} LIKE '%/.gemini'
-        OR ${normExpr} LIKE '%/.gemini/config'
-        OR ${normExpr} LIKE '%/.gemini/antigravity'
-        OR ${normExpr} LIKE '%/.gemini/antigravity/brain/%'
-        OR ${normExpr} LIKE '%/.claude'
-        OR ${normExpr} LIKE '%/.codex'
-        OR ${normExpr} LIKE '%/.cursor'
-        OR ${normExpr} LIKE '%/.hookguard'
-        OR ${normExpr} LIKE '%/.opencode'
-        OR ${normExpr} LIKE '%/.config/opencode'
-        OR ${normExpr} LIKE '%/.windsurf'
-        OR ${normExpr} LIKE '%/.codeium/windsurf'
-        OR ${normExpr} LIKE '%/.cline'
-      )`,
+      buildGlobalAgentProjectSqlPredicate(`COALESCE(${alias}.project_id, ${alias}.workspace_path)`),
     );
     return;
   }
@@ -267,6 +271,53 @@ export class HookGuardRepository {
   getSession(sessionId: string): SessionRecord | undefined {
     const stmt = this.db.prepare('SELECT * FROM sessions WHERE id = ?');
     return stmt.get(sessionId) as SessionRecord | undefined;
+  }
+
+  findSessionsByIdOrPrefix(idOrPrefix: string): {
+    session?: SessionRecord;
+    ambiguous?: SessionRecord[];
+  } {
+    const trimmed = idOrPrefix.trim();
+    if (!trimmed) return {};
+
+    const exact = this.getSession(trimmed);
+    if (exact) return { session: exact };
+
+    const pattern = `${escapeSqlLike(trimmed)}%`;
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM sessions WHERE id LIKE ? ESCAPE '\\' ORDER BY updated_at DESC LIMIT 10`,
+      )
+      .all(pattern) as unknown as SessionRecord[];
+
+    if (rows.length === 1) return { session: rows[0] };
+    if (rows.length > 1) return { ambiguous: rows };
+    return {};
+  }
+
+  listSessionPreEventsUpTo(
+    sessionId: string,
+    maxCreatedAt: number,
+    maxId: number,
+  ): ToolEventRecord[] {
+    return this.db
+      .prepare(`
+        SELECT * FROM tool_events
+        WHERE session_id = ? AND phase = 'pre'
+          AND (created_at < ? OR (created_at = ? AND id <= ?))
+        ORDER BY created_at ASC, id ASC
+      `)
+      .all(sessionId, maxCreatedAt, maxCreatedAt, maxId) as unknown as ToolEventRecord[];
+  }
+
+  listSessionAlertsUpTo(sessionId: string, maxCreatedAt: number): AlertRecord[] {
+    return this.db
+      .prepare(`
+        SELECT * FROM alerts
+        WHERE session_id = ? AND created_at <= ?
+        ORDER BY created_at ASC, id ASC
+      `)
+      .all(sessionId, maxCreatedAt) as unknown as AlertRecord[];
   }
 
   listSessions(limit = 50): SessionRecord[] {
@@ -566,7 +617,9 @@ export class HookGuardRepository {
     }));
   }
 
-  listToolEvents(options: { sessionId?: string; decision?: string; limit?: number } = {}): ToolEventRecord[] {
+  listToolEvents(
+    options: { sessionId?: string; decision?: string; decisions?: string[]; limit?: number } = {},
+  ): ToolEventRecord[] {
     const limit = options.limit ?? 100;
     const conditions: string[] = [];
     const params: Array<string | number> = [];
@@ -575,7 +628,11 @@ export class HookGuardRepository {
       conditions.push('session_id = ?');
       params.push(options.sessionId);
     }
-    if (options.decision) {
+    if (options.decisions && options.decisions.length > 0) {
+      const placeholders = options.decisions.map(() => '?').join(', ');
+      conditions.push(`decision IN (${placeholders})`);
+      params.push(...options.decisions);
+    } else if (options.decision) {
       conditions.push('decision = ?');
       params.push(options.decision);
     }
@@ -1554,8 +1611,10 @@ export class HookGuardRepository {
     if (exact) return exact;
 
     return this.db
-      .prepare('SELECT * FROM sessions WHERE id LIKE ? ORDER BY updated_at DESC LIMIT 1')
-      .get(`${trimmed}%`) as SessionRecord | undefined;
+      .prepare(
+        `SELECT * FROM sessions WHERE id LIKE ? ESCAPE '\\' ORDER BY updated_at DESC LIMIT 1`,
+      )
+      .get(`${escapeSqlLike(trimmed)}%`) as SessionRecord | undefined;
   }
 
   extendSession(options: {
@@ -1632,14 +1691,18 @@ export class HookGuardRepository {
     const offset = Math.max(0, Math.trunc(options.offset ?? 0));
     const activeCutoff = (options.now ?? Date.now()) - ACTIVE_SESSION_WINDOW_MS;
 
+    const rawProjExpr = 'COALESCE(project_id, workspace_path)';
+    const globalPred = buildGlobalAgentProjectSqlPredicate(rawProjExpr);
+    const groupExpr = `CASE WHEN ${globalPred} THEN '(global)' ELSE ${rawProjExpr} END`;
+
     const countRow = this.db
-      .prepare('SELECT COUNT(DISTINCT COALESCE(project_id, workspace_path)) AS cnt FROM sessions')
+      .prepare(`SELECT COUNT(DISTINCT ${groupExpr}) AS cnt FROM sessions`)
       .get() as { cnt: number };
 
     const rows = this.db
       .prepare(`
         SELECT
-          COALESCE(project_id, workspace_path) as proj_id,
+          ${groupExpr} as proj_id,
           COUNT(*) as lane_count,
           SUM(CASE WHEN status IN ('active', 'budget_warned') AND updated_at >= ? THEN 1 ELSE 0 END) as active_lanes,
           COALESCE(SUM(total_calls), 0) as total_calls,
@@ -1651,7 +1714,7 @@ export class HookGuardRepository {
           COALESCE(SUM(estimated_cost_usd), 0.0) as total_cost_usd,
           MAX(updated_at) as last_updated_at
         FROM sessions
-        GROUP BY proj_id
+        GROUP BY ${groupExpr}
         ORDER BY last_updated_at DESC
         LIMIT ? OFFSET ?
       `)

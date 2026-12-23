@@ -1,11 +1,19 @@
-import type { ActionType, AgentType, Decision, NormalizedHookEvent } from '../adapters/types.js';
+import {
+  isBookkeepingOrMetaTool,
+  type ActionType,
+  type AgentType,
+  type Decision,
+  type NormalizedHookEvent,
+} from '../adapters/types.js';
 import { loadConfig } from '../config/loader.js';
 import type { HookGuardConfig } from '../config/schema.js';
 import { evaluateHookEvent } from '../engine/evaluator.js';
+import type { HistoricalToolEvent } from '../engine/loop-detector.js';
 import { getCandidateFilePaths, resolveCanonicalPath } from '../engine/rules.js';
 import { openDatabase } from '../storage/db.js';
 import {
   HookGuardRepository,
+  type AlertRecord,
   type SessionRecord,
   type ToolEventRecord,
 } from '../storage/repository.js';
@@ -189,6 +197,139 @@ export function evaluateStoredPreEventsReplay(
     return roots.size > 0 ? Array.from(roots) : undefined;
   };
 
+  const recentLimit = Math.max(
+    100,
+    config.token_misuse.zero_progress_call_threshold + 20,
+    (config.token_misuse.warn_cooldown_calls ?? 15) + 30,
+  );
+  const effectiveTurnLimit = config.budget.max_calls_per_session;
+
+  const isAlertBeforeEvent = (alert: AlertRecord, ev: ToolEventRecord): boolean => {
+    if (alert.created_at < ev.created_at) return true;
+    if (alert.created_at > ev.created_at) return false;
+    return alert.tool_event_id === null || alert.tool_event_id < ev.id;
+  };
+
+  const hasTurnWarnBeforeLimit = (alert: AlertRecord, maxCallsLimit: number): boolean => {
+    if (!alert.metadata_json) return true;
+    try {
+      const meta = JSON.parse(alert.metadata_json) as { maxCalls?: unknown };
+      return typeof meta.maxCalls === 'number' && meta.maxCalls >= maxCallsLimit;
+    } catch {
+      return true;
+    }
+  };
+
+  // Group target events by session and reconstruct each session's exact prefix timeline
+  // strictly before (ev.created_at, ev.id) so future events/costs never leak backward.
+  interface ReplayPrefixContext {
+    recentEvents: HistoricalToolEvent[];
+    sessionSpentUsd: number;
+    sessionTotalTokens: number;
+    sessionCallCount: number;
+    sessionOperationalCallCount: number;
+    sessionAlreadyWarned: boolean;
+    sessionTurnAlreadyWarned: boolean;
+  }
+
+  const eventsBySession = new Map<string, ToolEventRecord[]>();
+  for (const ev of preEvents) {
+    const bucket = eventsBySession.get(ev.session_id);
+    if (bucket) {
+      bucket.push(ev);
+    } else {
+      eventsBySession.set(ev.session_id, [ev]);
+    }
+  }
+
+  const prefixContextByEventId = new Map<number, ReplayPrefixContext>();
+  for (const [sid, sessionTargets] of eventsBySession) {
+    const sortedTargets = [...sessionTargets].sort((a, b) =>
+      a.created_at !== b.created_at ? a.created_at - b.created_at : a.id - b.id,
+    );
+    const maxTarget = sortedTargets[sortedTargets.length - 1]!;
+    const timeline = repo.listSessionPreEventsUpTo(sid, maxTarget.created_at, maxTarget.id);
+    const alerts = repo.listSessionAlertsUpTo(sid, maxTarget.created_at);
+
+    const priorEvents: HistoricalToolEvent[] = [];
+    let tIdx = 0;
+    let aIdx = 0;
+    let sessionSpentUsd = 0;
+    let sessionTotalTokens = 0;
+    let sessionCallCount = 0;
+    let sessionOperationalCallCount = 0;
+    let sessionAlreadyWarned = false;
+    let sessionTurnAlreadyWarned = false;
+    const pendingAlerts: AlertRecord[] = [];
+
+    for (const ev of sortedTargets) {
+      while (tIdx < timeline.length) {
+        const candidate = timeline[tIdx]!;
+        const isBefore =
+          candidate.created_at < ev.created_at ||
+          (candidate.created_at === ev.created_at && candidate.id < ev.id);
+        if (!isBefore) break;
+
+        priorEvents.push({
+          toolName: candidate.tool_name,
+          actionType: candidate.action_type as ActionType,
+          target: candidate.target,
+          normalizedHash: candidate.normalized_hash,
+          decision: candidate.decision as Decision,
+          matchedRuleId: candidate.matched_rule_id,
+          isError: candidate.is_error === 1,
+          createdAt: candidate.created_at,
+        });
+        sessionSpentUsd += candidate.estimated_cost_usd;
+        sessionTotalTokens += candidate.estimated_tokens;
+        sessionCallCount += 1;
+        if (!isBookkeepingOrMetaTool(candidate.tool_name, candidate.action_type, candidate.target)) {
+          sessionOperationalCallCount += 1;
+        }
+        tIdx += 1;
+      }
+
+      while (aIdx < alerts.length && alerts[aIdx]!.created_at <= ev.created_at) {
+        pendingAlerts.push(alerts[aIdx]!);
+        aIdx += 1;
+      }
+      if (pendingAlerts.length > 0) {
+        const remaining: AlertRecord[] = [];
+        for (const alert of pendingAlerts) {
+          if (isAlertBeforeEvent(alert, ev)) {
+            if (alert.type === 'budget_warn' || alert.type === 'budget_exceeded') {
+              sessionAlreadyWarned = true;
+            }
+            if (
+              effectiveTurnLimit &&
+              alert.type === 'turn_limit_warn' &&
+              hasTurnWarnBeforeLimit(alert, effectiveTurnLimit)
+            ) {
+              sessionTurnAlreadyWarned = true;
+            }
+          } else {
+            remaining.push(alert);
+          }
+        }
+        pendingAlerts.length = 0;
+        pendingAlerts.push(...remaining);
+      }
+
+      const startSlice = Math.max(0, priorEvents.length - recentLimit);
+      const recentEvents = priorEvents.slice(startSlice).reverse();
+
+      prefixContextByEventId.set(ev.id, {
+        recentEvents,
+        sessionSpentUsd,
+        sessionTotalTokens,
+        sessionCallCount,
+        sessionOperationalCallCount,
+        sessionAlreadyWarned,
+        sessionTurnAlreadyWarned,
+      });
+    }
+  }
+
   const changes: ReplayChange[] = [];
   let newlyBlocked = 0;
   let newlyWarned = 0;
@@ -227,10 +368,15 @@ export function evaluateStoredPreEventsReplay(
       timestamp: ev.created_at,
     };
 
+    const prefix = prefixContextByEventId.get(ev.id);
     const evaluated = evaluateHookEvent(normalized, config, {
-      recentEvents: [],
-      sessionSpentUsd: 0,
-      sessionAlreadyWarned: false,
+      recentEvents: prefix?.recentEvents ?? [],
+      sessionSpentUsd: prefix?.sessionSpentUsd ?? 0,
+      sessionAlreadyWarned: prefix?.sessionAlreadyWarned ?? false,
+      sessionCallCount: prefix?.sessionCallCount ?? 0,
+      sessionOperationalCallCount: prefix?.sessionOperationalCallCount ?? 0,
+      sessionTotalTokens: prefix?.sessionTotalTokens ?? 0,
+      sessionTurnAlreadyWarned: prefix?.sessionTurnAlreadyWarned ?? false,
       sessionWorkspacePaths,
     });
 

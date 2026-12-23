@@ -26,6 +26,35 @@ function isDocumentationFile(filePath: string): boolean {
   );
 }
 
+const MUTATING_MCP_TOOL_RE =
+  /^(?:create|update|edit|delete|remove|send|post|put|patch|add|set|move|complete|reopen|restore|submit|publish|deploy|merge|close|assign|write)(?:$|[_-]|[A-Z])/;
+const MUTATING_MCP_TOOL_UPPER_RE =
+  /^(?:create|update|edit|delete|remove|send|post|put|patch|add|set|move|complete|reopen|restore|submit|publish|deploy|merge|close|assign|write)(?:$|[_-])/;
+
+function isMutatingMcpTool(target: string): boolean {
+  const cleaned = target.trim();
+  if (!cleaned) return false;
+  const slashIdx = cleaned.lastIndexOf('/');
+  const toolPart = (slashIdx >= 0 ? cleaned.slice(slashIdx + 1) : cleaned).trim();
+  if (!toolPart) return false;
+  if (MUTATING_MCP_TOOL_RE.test(toolPart)) return true;
+  if (/^[A-Z0-9_-]+$/.test(toolPart)) {
+    return MUTATING_MCP_TOOL_UPPER_RE.test(toolPart.toLowerCase());
+  }
+  return false;
+}
+
+export function isProductiveProgress(actionType: string, target: string): boolean {
+  if (!target) return false;
+  if (actionType === 'file_write') {
+    return !isDocumentationFile(target);
+  }
+  if (actionType === 'mcp') {
+    return isMutatingMcpTool(target);
+  }
+  return false;
+}
+
 export function isProductiveCodeWrite(actionType: string, target: string): boolean {
   if (actionType !== 'file_write' || !target) return false;
   return !isDocumentationFile(target);
@@ -85,7 +114,7 @@ export function evaluateTokenMisuse(
   if (
     event.phase === 'pre' &&
     !event.isSubagent &&
-    !isProductiveCodeWrite(event.actionType, event.target) &&
+    !isProductiveProgress(event.actionType, event.target) &&
     !isBookkeepingOrMetaTool(event.toolName, event.actionType, event.target)
   ) {
     let callsSinceCodeWrite = 0;
@@ -97,7 +126,7 @@ export function evaluateTokenMisuse(
       if (isBookkeepingOrMetaTool(prev.toolName, prev.actionType, prev.target)) {
         continue;
       }
-      if (isProductiveCodeWrite(prev.actionType, prev.target)) {
+      if (isProductiveProgress(prev.actionType, prev.target)) {
         break;
       }
       if (callsSinceLastWarn === null && prev.matchedRuleId === 'token-zero-progress-burn') {

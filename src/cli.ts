@@ -36,7 +36,9 @@ Options:
   --days <number>    Retention window in days for "hookguard prune" (default: 30)
   --remove-config    Also delete hookguard.yaml during "hookguard uninstall"
   --replay           Replay recorded SQLite events against current hookguard.yaml
-  --session <id>     Filter session ID for "hookguard test --replay" or "session extend"
+  --session <id>     Filter session ID or prefix for "status", "test --replay", or "session extend"
+  --alerts <number>  Number of alerts/events to show for "hookguard status" (1-500)
+  --blocked          Show blocked events in "hookguard status"
   --port <number>    Port for "hookguard ui"
   --host <address>   Host for "hookguard ui"
   --json             JSON output for status, doctor, test, allow-once, session, prune, and uninstall
@@ -101,6 +103,8 @@ async function main(): Promise<void> {
       'remove-config': { type: 'boolean', default: false },
       replay: { type: 'boolean', default: false },
       session: { type: 'string' },
+      alerts: { type: 'string' },
+      blocked: { type: 'boolean', default: false },
       port: { type: 'string' },
       host: { type: 'string' },
       limit: { type: 'string' },
@@ -113,7 +117,7 @@ async function main(): Promise<void> {
   });
 
   if (values.version) {
-    process.stdout.write('hookguard 0.5.5\n');
+    process.stdout.write('hookguard 0.5.6\n');
     return;
   }
 
@@ -166,6 +170,9 @@ async function main(): Promise<void> {
       await runStatusCommand({
         json: Boolean(values.json),
         limit: typeof values.limit === 'string' ? Number(values.limit) : undefined,
+        alerts: typeof values.alerts === 'string' ? Number(values.alerts) : undefined,
+        session: typeof values.session === 'string' ? values.session : undefined,
+        blocked: Boolean(values.blocked),
         configPath,
       });
       break;
