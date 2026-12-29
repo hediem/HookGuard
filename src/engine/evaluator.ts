@@ -54,6 +54,7 @@ export function evaluateHookEvent(
   let decision: Decision = 'allow';
   let reason: string | undefined;
   let matchedRuleId: string | undefined;
+  let sessionBudgetStatus: 'ok' | 'warn' | 'exceeded' | undefined;
 
   const applyCandidate = (
     nextDecision: Decision,
@@ -157,6 +158,7 @@ export function evaluateHookEvent(
       config.budget,
       context.sessionAlreadyWarned,
     );
+    sessionBudgetStatus = budgetResult.status;
     if (budgetResult.alert) {
       alerts.push(budgetResult.alert);
     }
@@ -221,6 +223,7 @@ export function evaluateHookEvent(
     reason,
     matchedRuleId,
     alerts,
+    sessionBudgetStatus,
     estimatedInputTokens: estimate.inputTokens,
     estimatedCachedTokens: estimate.cachedInputTokens,
     estimatedOutputTokens: estimate.outputTokens,

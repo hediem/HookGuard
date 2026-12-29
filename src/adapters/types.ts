@@ -79,6 +79,7 @@ export interface EvaluationResult {
   reason?: string;
   matchedRuleId?: string;
   alerts: EvaluationAlert[];
+  sessionBudgetStatus?: 'ok' | 'warn' | 'exceeded';
   estimatedInputTokens: number;
   estimatedCachedTokens?: number;
   estimatedOutputTokens: number;

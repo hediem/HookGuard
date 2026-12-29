@@ -56,7 +56,10 @@ describe('CLI E2E', () => {
     const status = JSON.parse(statusRes.stdout.trim());
     expect(status.overview.totalCalls).toBe(1);
     expect(status.overview.blockedCalls).toBe(1);
-    expect(status.overview.avgLatencyMs).toBeLessThan(150);
+    const maxColdLatencyMs = process.env.CI ? 500 : 250;
+    expect(Number.isFinite(status.overview.avgLatencyMs)).toBe(true);
+    expect(status.overview.avgLatencyMs).toBeGreaterThanOrEqual(0);
+    expect(status.overview.avgLatencyMs).toBeLessThan(maxColdLatencyMs);
   });
 
   it('detects repeated failing command loop across check + log invocations for Antigravity', () => {

@@ -878,11 +878,12 @@ export class HookGuardRepository {
       const preCostDelta = isExactSession ? 0 : result.estimatedCostUsd;
 
       if (!existing) {
-        const initialStatus = hasBudgetExceeded
-          ? 'budget_exceeded'
-          : hasBudgetWarn
-            ? 'budget_warned'
-            : 'active';
+        const initialStatus =
+          hasBudgetExceeded || result.sessionBudgetStatus === 'exceeded'
+            ? 'budget_exceeded'
+            : hasBudgetWarn || result.sessionBudgetStatus === 'warn'
+              ? 'budget_warned'
+              : 'active';
 
         this.db
           .prepare(`
@@ -921,13 +922,15 @@ export class HookGuardRepository {
             now,
           );
       } else {
-        const nextStatus = hasBudgetExceeded
-          ? 'budget_exceeded'
-          : hasBudgetWarn
-            ? 'budget_warned'
-            : existing.status === 'budget_exceeded' || existing.status === 'budget_warned'
-              ? 'active'
-              : existing.status;
+        const nextStatus =
+          hasBudgetExceeded || result.sessionBudgetStatus === 'exceeded'
+            ? 'budget_exceeded'
+            : hasBudgetWarn || result.sessionBudgetStatus === 'warn'
+              ? 'budget_warned'
+              : result.sessionBudgetStatus === 'ok' &&
+                  (existing.status === 'budget_exceeded' || existing.status === 'budget_warned')
+                ? 'active'
+                : existing.status;
 
         const titleUpdateSql =
           event.sessionTitleAuthoritative && sessionTitle
